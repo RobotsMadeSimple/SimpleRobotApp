@@ -1,33 +1,39 @@
 # SimpleRobotApp
 
-The mobile and web control app for **ASTRO** — an open-source, workbench-sized 4-axis robot arm built for pick and place, machine tending, and small business automation. Part of the [Robots Made Simple](https://github.com/RobotsMadeSimple) ecosystem.
+The control app for [Robots Made Simple](https://github.com/RobotsMadeSimple) robots. It connects to a [SimpleRobotController](https://github.com/RobotsMadeSimple/SimpleRobotController) on your network. From there you can jog and teach the robot, write programs as blocks or as text, set up I/O and cameras, and watch the robot move in 3D.
 
----
+It runs on Android, in a web browser, or as a Windows desktop app.
 
-## What It Does
+## How it connects
 
-RobotReact is an Expo/React Native app that connects to [SimpleRobotController](https://github.com/RobotsMadeSimple/SimpleRobotController) over WebSocket. It provides:
+```mermaid
+flowchart LR
+  App["SimpleRobotApp"] <-->|"WebSocket (default port 9000)"| Ctl["SimpleRobotController"]
+  Ctl <-->|USB| HW["Robot and devices"]
+```
 
-- **Auto-discovery** — finds the robot automatically on your local network via mDNS
-- **Live status** — real-time robot state, position, and program status
-- **Jogging** — manually move individual axes
-- **Program editor** — create and manage automation programs
-- **Point teaching** — save robot positions directly from the app
-- **IO dashboard** — view inputs, toggle outputs, configure Arduino Nano pins
-- **NeoPixel control** — set status light colors per device
+## What it does
 
----
+| Tab | What it's for |
+|---|---|
+| **Robot** | Connect to a robot on your network, change its settings and limits, see alarms, and back up or restore it. |
+| **Control** | Jog the robot and teach positions. |
+| **Program** | Build programs as blocks or as text, run and monitor them, and learn how with the built-in manual. |
+| **Space** | Set up the robot's work area, like saved positions, grids of parts, stacks, tools and conveyors, and see it all in 3D. |
+| **I/O** | Connect and control sensors, outputs, cameras, scales and extra motors. |
+
+## Supported robots
+
+- **ASTRO**, the 4-axis robot arm
+- **ASTRO Mini**, a smaller ASTRO
+- **CNC 4-axis** machines
 
 ## Requirements
 
-- [Node.js 18+](https://nodejs.org/)
-- [Expo CLI](https://docs.expo.dev/get-started/installation/)
-- Android device or emulator, or a web browser
-- A running instance of [SimpleRobotController](https://github.com/RobotsMadeSimple/SimpleRobotController) on your network
+- [Node.js 18](https://nodejs.org/) or newer
+- A running [SimpleRobotController](https://github.com/RobotsMadeSimple/SimpleRobotController) on the same network
 
----
-
-## Getting Started
+## Getting started
 
 ```bash
 git clone https://github.com/RobotsMadeSimple/SimpleRobotApp.git
@@ -36,96 +42,37 @@ npm install
 npx expo start
 ```
 
-Press `a` to open on Android or `w` to open in a browser.
+Press `a` to open it on Android or `w` to open it in a browser. The Android and Windows apps find robots on the network by themselves. A web browser can't search the network, so there you type in the address. To connect by hand, type in the robot's IP address. Add the port too (for example `192.168.1.50:9100`) if the controller isn't on the default port 9000.
 
-The app will automatically discover your robot on the local network. If discovery fails, you can enter the robot's IP address manually.
+## Platforms
 
----
+| Platform | Status | Run it |
+|---|---|---|
+| Android | Tested | `npm run android` |
+| Web | Tested | `npm run web` |
+| Windows desktop | Supported | `npm run electron:build` |
+| iOS | Untested | |
 
-## Platform Support
+> [!TIP]
+> Finding robots on the network, NFC and the Xbox controller only work in an Android development build, not in Expo Go. In Expo Go, type in the robot's address instead.
 
-| Platform | Status |
+## Project layout
+
+| Folder | What's in it |
 |---|---|
-| Android | ✅ Tested |
-| Web | ✅ Tested |
-| Windows (Electron) | ✅ Supported |
-| iOS | Untested |
+| `app/` | Screens, one folder per tab |
+| `src/` | Components, the robot connection and data models |
+| `modules/` | Native Android modules |
+| `scripts/` | Build and screen-testing tools |
+| `docs/` | Design guides |
 
----
+## Related repos
 
-## Running as a Desktop App (Windows)
-
-RobotReact can run as a native Windows desktop app via Electron.
-
-**Open in a window (development):**
-```bash
-npm run electron
-```
-
-**Build a distributable `.exe` installer:**
-```bash
-npm run electron:build
-```
-
-The installer is output to the `release/` folder.
-
----
-
-## App Structure
-
-```
-app/
-├── (tabs)/
-│   ├── index.tsx         — Robot status and controls
-│   ├── jog.tsx           — Manual axis jogging
-│   ├── programs.tsx      — Program list and editor
-│   └── io/
-│       ├── index.tsx     — IO dashboard
-│       └── configure.tsx — Nano pin configuration
-```
-
----
-
-## Programming Manual
-
-The app carries the SimpleRobot programming manual (Program tab → **Programming Manual**, the
-book button in the builder, and the **?** in every step editor). It renders natively from the
-controller repo's `docs/manual` (Markdown chapters, SVG figures, screenshots, `reference.json`),
-bundled into `src/docs/content/` so it works offline. When the manual changes, re-sync and commit:
-
-```bash
-node scripts/sync-manual.mjs        # reads ../SimpleRobotController/docs/manual
-git add src/docs/content
-```
-
-When connected, instruction pages take their syntax, parameters and defaults from the robot's own
-step catalog. A running Metro may miss newly added screenshots after a sync — restart it if a
-bundle fails with "Unable to resolve ./screens/…".
-
----
-
-## Connecting to the Robot
-
-RobotReact connects to [SimpleRobotController](https://github.com/RobotsMadeSimple/SimpleRobotController) via WebSocket on port `9000`. Make sure:
-
-1. SimpleRobotController is running on the same network
-2. Port `9000` is accessible
-3. Both devices are on the same subnet (for mDNS auto-discovery)
-
----
-
-## Ecosystem
-
-Robots Made Simple is a fully open-source automation ecosystem. RobotReact is the universal UI across all devices:
-
-- **[SimpleRobotController](https://github.com/RobotsMadeSimple/SimpleRobotController)** — Core control platform and WebSocket server
-- **[ArduinoNano](https://github.com/RobotsMadeSimple/ArduinoNano)** — Edge device firmware
-- Workstations, tooling, and more — coming soon
-
----
+- [SimpleRobotController](https://github.com/RobotsMadeSimple/SimpleRobotController), the server this app connects to
+- [SimpleArduino](https://github.com/RobotsMadeSimple/SimpleArduino), firmware for the Arduino boards
+- [ASTRO](https://github.com/RobotsMadeSimple/ASTRO), print files and build docs for the robot
+- [SimpleTooling](https://github.com/RobotsMadeSimple/SimpleTooling), grippers and other tools
 
 ## License
 
-MIT License — see [LICENSE](LICENSE) for details.
-
-Copyright (c) 2026 RobotsMadeSimple
+MIT. See [LICENSE](LICENSE).
