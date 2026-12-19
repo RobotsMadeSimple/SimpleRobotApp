@@ -125,18 +125,23 @@ const CARET_HANDLE_CLEARANCE = 32;
 function touchTooltipPlacement(): Extension {
   const coarse = typeof window !== "undefined" && typeof window.matchMedia === "function"
     && window.matchMedia("(pointer: coarse)").matches;
-  if (!coarse) return [];
   return [
+    // Bound the tooltip space to the editor's OWN visible box. On a phone the editor DOM ends at the
+    // keyboard top, so using the editor's rect bottom (instead of the full window height) makes
+    // CodeMirror flip the autocomplete list ABOVE the caret near the bottom rather than drawing it
+    // below, off-screen behind the keyboard. Applies to every pointer type.
     tooltips({
       tooltipSpace: view => {
+        const rect = view.dom.getBoundingClientRect();
         const html = view.dom.ownerDocument.documentElement;
-        return { top: Math.max(0, view.dom.getBoundingClientRect().top), left: 0, right: html.clientWidth, bottom: html.clientHeight };
+        return { top: Math.max(0, rect.top), left: 0, right: html.clientWidth, bottom: rect.bottom };
       },
     }),
-    EditorView.theme({
+    // Touch only: keep the completion / hover tooltip clear of the caret drag-handle teardrop.
+    ...(coarse ? [EditorView.theme({
       ".cm-tooltip-hover.cm-tooltip-below": { marginTop: `${CARET_HANDLE_CLEARANCE}px` },
       ".cm-tooltip-hover.cm-tooltip-above": { marginTop: "-4px" },
-    }),
+    })] : []),
   ];
 }
 

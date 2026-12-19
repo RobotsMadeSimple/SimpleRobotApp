@@ -226,7 +226,7 @@ export function SetVariableFields({
             placeholder="e.g.  1  or  $speed * 2"
             variables={variables}
             contextVariables={contextVariables}
-            contextLabel="Caller Variables"
+            contextLabel="In scope"
             comparisons={selectedVar?.isBoolean === true}
           />
         </>

@@ -168,8 +168,31 @@ function persist(): Promise<void> {
 }
 
 /** A bare manual-IP connection record (used when we only know the address). */
-export function manualRobot(ip: string): RobotInfo {
-  return { robotName: "Manual", robotType: "", ipAddress: ip, port: 9000, serialNumber: "", controlEndpoint: "control" };
+export function manualRobot(ip: string, port = 9000): RobotInfo {
+  return { robotName: "Manual", robotType: "", ipAddress: ip, port, serialNumber: "", controlEndpoint: "control" };
+}
+
+/**
+ * Splits a typed address into host + port: "192.168.1.50" -> port 9000, "localhost:9300" -> 9300.
+ * Tolerates a pasted scheme/path ("ws://host:9300/control"). A bare IPv6 address (several colons)
+ * is kept whole; write "[::1]:9300" to give it a port. Null when there is no host or the port is bad.
+ */
+export function parseManualAddress(text: string): { host: string; port: number } | null {
+  let s = text.trim().replace(/^[a-z]+:\/\//i, "").replace(/\/.*$/, "");
+  if (!s) return null;
+  let port = 9000;
+  const bracketed = s.match(/^\[([^\]]+)\](?::(\d+))?$/);
+  if (bracketed) {
+    s = bracketed[1];
+    if (bracketed[2]) port = Number(bracketed[2]);
+  } else if ((s.match(/:/g) ?? []).length === 1) {
+    const [h, p] = s.split(":");
+    if (!/^\d+$/.test(p)) return null;
+    s = h;
+    port = Number(p);
+  }
+  if (!s || !Number.isInteger(port) || port < 1 || port > 65535) return null;
+  return { host: s, port };
 }
 
 /** Addresses this robot (by serial) was reached at before — candidates when mDNS offers a bad one. */

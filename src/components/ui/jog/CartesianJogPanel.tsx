@@ -17,6 +17,8 @@ type Props = {
   onStopAxis:  (axis: CartesianAxis, direction: 1 | -1) => void;
   /** When set, buttons shrink so the 3-row pad fits within this height (short screens). */
   maxHeight?:  number;
+  /** The width the pad has (e.g. a layout column); defaults to the window width. */
+  width?:      number;
 };
 
 const GAP = 8;
@@ -27,8 +29,9 @@ const GAP = 8;
  * same places on every platform. Buttons size to both the width (4 columns) and, when given,
  * the available height (3 rows).
  */
-export function CartesianJogPanel({ onStart, onStopAxis, maxHeight }: Props) {
-  const { width } = useWindowDimensions();
+export function CartesianJogPanel({ onStart, onStopAxis, maxHeight, width: widthProp }: Props) {
+  const { width: winWidth } = useWindowDimensions();
+  const width = widthProp ?? winWidth;
 
   // 4 columns (3 cross + 1 Z) with gaps; cap by height (3 rows) on short screens.
   const byWidth  = (width - 40 - 4 * GAP) / 4;

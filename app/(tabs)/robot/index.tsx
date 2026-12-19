@@ -19,7 +19,7 @@ import {
 import { usePaneLayout } from "@/src/components/ui/responsive";
 import { RobotInfo } from "@/src/models/robotModels";
 import { useRobots, useSelectedRobot } from "@/src/providers/RobotProvider";
-import { addressesOf, isSaved, manualRobot, robotKey, sameRobot, removeRecent, toggleSaved, useConnectionStore } from "@/src/services/connectionStore";
+import { addressesOf, isSaved, manualRobot, parseManualAddress, robotKey, sameRobot, removeRecent, toggleSaved, useConnectionStore } from "@/src/services/connectionStore";
 import { connectToRobot } from "@/src/services/robotConnect";
 import { ChevronDown, ChevronUp, Clock, QrCode, Radar, Star, Wifi, WifiOff, X } from "lucide-react-native";
 import { router } from "expo-router";
@@ -62,11 +62,10 @@ export default function Robot() {
   }
 
   function connectManual() {
-    // Connections always go out on port 9000 — strip a typed trailing ":<port>"
-    // so e.g. "192.168.1.50:9000" still resolves.
-    const trimmed = manualIp.trim().replace(/:\d+$/, "");
-    if (!trimmed) return;
-    connectRobot(manualRobot(trimmed), true);
+    // "host" connects on port 9000; "host:port" (e.g. localhost:9300) on that port.
+    const addr = parseManualAddress(manualIp);
+    if (!addr) return;
+    connectRobot(manualRobot(addr.host, addr.port), true);
   }
 
   // The address a recent row shows: where discovery sees the robot now, else the one last used.
@@ -85,7 +84,7 @@ export default function Robot() {
     <>
       <SectionHeader
         title="Manual Connection"
-        right={<InfoTip text="Type just the robot's IP address — the app always connects on port 9000, so there's no need to include it." />}
+        right={<InfoTip text="Type the robot's IP address. The app connects on port 9000 unless you add another one, like 192.168.1.50:9300 or localhost:9300." />}
       />
       <Card>
         <View style={styles.inputRow}>

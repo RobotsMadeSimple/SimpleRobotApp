@@ -2,7 +2,7 @@ import { BuiltProgram } from "@/src/models/robotModels";
 import { useConnected } from "@/src/providers/RobotProvider";
 import { LocalProgramService } from "@/src/services/LocalProgramService";
 import { robotClient } from "@/src/services/RobotConnectService";
-import { router } from "expo-router";
+import { usePushOnce } from "@/src/hooks/usePushOnce";
 import { Box,
   FileJson,
   Plus,
@@ -20,7 +20,7 @@ import {
 } from "react-native";
 import { appAlert } from "@/src/components/ui/AppAlert";
 import { useIsWide } from "@/src/components/ui/responsive";
-import { Button, Card, EmptyState, InfoTip, PageHeader, Screen, SectionHeader, StatTile, accents, colors, radii, spacing } from "@/src/components/ui/kit";
+import { Button, Card, EmptyState, InfoTip, PageHeader, Screen, StatTile, accents, colors, radii, spacing } from "@/src/components/ui/kit";
 
 // Local/phone feature tint — base color via the kit's purple accent family
 // (used consistently for on-device/routine content across the program
@@ -39,6 +39,7 @@ function LocalProgramCard({
   connected: boolean;
   onRefresh: () => void;
 }) {
+  const pushOnce = usePushOnce();
   // Three actions share one row; on a phone the full "Send to Robot" label
   // would truncate, so it shortens rather than clipping mid-word.
   const isWide = useIsWide();
@@ -79,7 +80,7 @@ function LocalProgramCard({
 
   return (
     <Card
-      onPress={() => router.push(`/program/builder?name=${encodeURIComponent(program.name)}&source=local`)}
+      onPress={() => pushOnce(`/program/builder?name=${encodeURIComponent(program.name)}&source=local`)}
       padded={false}
       style={styles.card}
     >
@@ -138,6 +139,7 @@ function LocalProgramCard({
 // ── Screen ────────────────────────────────────────────────────────────────────
 
 export default function PhoneProgramsScreen() {
+  const pushOnce = usePushOnce();
   const connected = useConnected();
   const [programs, setPrograms] = useState<BuiltProgram[]>([]);
   const [tick, setTick] = useState(0);
@@ -177,8 +179,6 @@ export default function PhoneProgramsScreen() {
     }
   }
 
-  const isWide = useIsWide();
-
   // Everything shown here is already loaded from on-device storage.
   const routineCount = programs.filter(p => p.isRoutine).length;
   const stepTotal    = programs.reduce((n, p) => n + p.steps.length, 0);
@@ -202,7 +202,7 @@ export default function PhoneProgramsScreen() {
       icon={<Plus size={16} color={LOCAL_TINT.color} />}
       style={[styles.addCard, { borderColor: LOCAL_TINT.color }]}
       textStyle={{ color: LOCAL_TINT.color }}
-      onPress={() => router.push("/program/builder?source=local")}
+      onPress={() => pushOnce("/program/builder?source=local")}
     />
   );
 
@@ -218,18 +218,18 @@ export default function PhoneProgramsScreen() {
     ))
   );
 
-  const aside = programs.length === 0 ? null : (
-    <>
-      <SectionHeader title="On This Device" icon={Smartphone} />
+  const headerStats = programs.length === 0 ? null : (
+    <View style={styles.statRow}>
       <StatTile
         label="Drafts"
         value={programs.length}
         icon={Smartphone}
         tint={[LOCAL_TINT.color, LOCAL_TINT.bg]}
+        style={styles.statTile}
       />
-      {routineCount > 0 && <StatTile label="Routines" value={routineCount} icon={Repeat2} />}
-      <StatTile label="Steps total" value={stepTotal} icon={Box} />
-    </>
+      {routineCount > 0 && <StatTile label="Routines" value={routineCount} icon={Repeat2} style={styles.statTile} />}
+      <StatTile label="Steps total" value={stepTotal} icon={Box} style={styles.statTile} />
+    </View>
   );
 
   return (
@@ -246,20 +246,9 @@ export default function PhoneProgramsScreen() {
         }
       />
       <Screen>
-        {isWide && aside ? (
-          <View style={styles.wideRow}>
-            <View style={styles.wideMain}>
-              {list}
-              {addCta}
-            </View>
-            <View style={styles.wideAside}>{aside}</View>
-          </View>
-        ) : (
-          <>
-            {list}
-            {addCta}
-          </>
-        )}
+        {headerStats}
+        {list}
+        {addCta}
       </Screen>
     </View>
   );
@@ -316,7 +305,6 @@ const styles = StyleSheet.create({
   },
 
   // Wide: cards on the left, on-device summary on the right.
-  wideRow:   { flexDirection: "row", gap: spacing.lg, alignItems: "flex-start" },
-  wideMain:  { flex: 1, gap: spacing.md, minWidth: 0 },
-  wideAside: { width: 300, gap: spacing.md },
+  statRow:  { flexDirection: "row", flexWrap: "wrap", gap: spacing.md },
+  statTile: { flex: 1, minWidth: 130 },
 });

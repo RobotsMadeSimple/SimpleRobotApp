@@ -7,7 +7,8 @@ import {
   Router,
 } from "lucide-react-native";
 import { useEffect } from "react";
-import { BackHandler } from "react-native";
+import { BackHandler, Platform } from "react-native";
+import * as ScreenOrientation from "expo-screen-orientation";
 import { GestureHandlerRootView } from "react-native-gesture-handler";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
@@ -16,6 +17,7 @@ import { colors } from "@/src/components/ui/kit";
 import { NavRail } from "@/src/components/ui/NavRail";
 import { AppAlertHost } from "@/src/components/ui/AppAlert";
 import { FaultRecoveryOverlay } from "@/src/components/ui/FaultRecoveryOverlay";
+import { EstopBannerFrame } from "@/src/components/ui/safety/EstopBanner";
 import { PromptDialog } from "@/src/components/ui/program/PromptDialog";
 import { MockKeyboard } from "@/src/components/dev/MockKeyboard";
 import { ProviderAutoStart } from "@/src/components/provider/ProviderAutoStart";
@@ -25,6 +27,13 @@ import { StatusBar } from "expo-status-bar";
 import { SafeAreaProvider } from "react-native-safe-area-context";
 
 export default function Layout() {
+  // The app follows the phone's rotation. app.json allows it for new builds; unlocking here also
+  // frees builds made while the manifest still pinned portrait.
+  useEffect(() => {
+    if (Platform.OS === "web") return;
+    ScreenOrientation.unlockAsync().catch(() => {});
+  }, []);
+
   return (
     <GestureHandlerRootView style={{ flex: 1 }}>
       <ActionSheetProvider>
@@ -32,7 +41,10 @@ export default function Layout() {
           <RobotProvider>
             <StatusBar style="dark" />
             <ProviderAutoStart />
-            <TabLayout />
+            {/* Hardwired e-stop: a red banner above every screen while active or latched. */}
+            <EstopBannerFrame>
+              <TabLayout />
+            </EstopBannerFrame>
             <AppAlertHost />
             <FaultRecoveryOverlay />
             {/* A running program's operator prompt, answerable from any screen. */}
@@ -60,10 +72,43 @@ function usePreventBackExit() {
   }, []);
 }
 
+// A tab whose stack is currently showing one of these should NOT be reset to its index on a tab
+// press — the user is mid-edit (a program / CNC / vision editor) or stepping through a teach wizard,
+// and jumping to the index would throw that away. Matches "editing a program or inside a wizard".
+function isProtectedRoute(name: string): boolean {
+  return /builder|teach/i.test(name) || name === "vision-editor";
+}
+
+/** The name of the screen a tab's nested stack is currently showing (its index when never visited). */
+function tabTopRoute(navigation: any, tabName: string): string {
+  const nested = navigation.getState?.()?.routes?.find((r: any) => r.name === tabName)?.state;
+  if (!nested?.routes?.length) return "index";
+  const idx = typeof nested.index === "number" ? nested.index : nested.routes.length - 1;
+  return nested.routes[idx]?.name ?? "index";
+}
+
+// Tapping a tab always lands on that tab's main index page — resetting any deeper stack — EXCEPT
+// when the tab holds a program/vision/CNC editor or a step-by-step teach wizard, which is preserved
+// so the tab tap doesn't discard in-progress work. Applies to both the bottom bar and the NavRail
+// (both emit tabPress before navigating).
+const tabResetListeners = ({ navigation, route }: any) => ({
+  tabPress: (e: any) => {
+    e.preventDefault();
+    if (isProtectedRoute(tabTopRoute(navigation, route.name))) {
+      navigation.navigate(route.name); // switch to / stay on the tab, keeping its editor or wizard
+    } else {
+      navigation.navigate(route.name, { screen: "index" }); // pop back to the tab's main page
+    }
+  },
+});
+
 export function TabLayout() {
   const insets = useSafeAreaInsets();
   const isWide = useIsWide();
   usePreventBackExit();
+  // The rail owns the left inset; the right one (a landscape phone's cutout or navigation bar when
+  // turned the other way) pads the page itself so content never runs under it.
+  const sceneStyle = { paddingRight: insets.right, ...(isWide ? {} : { paddingLeft: insets.left }), backgroundColor: colors.background };
 
   return (
     <Tabs
@@ -75,6 +120,7 @@ export function TabLayout() {
         // wide, named back affordance + connection status on narrow) — the stock
         // navigator header is disabled app-wide.
         headerShown: false,
+        sceneStyle,
         tabBarActiveTintColor: colors.accent,
         tabBarInactiveTintColor: colors.textMuted,
         tabBarPosition: isWide ? "left" : "bottom",
@@ -100,11 +146,11 @@ export function TabLayout() {
         },
       })}
     >
-      <Tabs.Screen name="robot"   options={{ title: "Robot" }} />
-      <Tabs.Screen name="program" options={{ title: "Program" }} />
-      <Tabs.Screen name="control" options={{ title: "Control" }} />
-      <Tabs.Screen name="io"      options={{ title: "I/O" }} />
-      <Tabs.Screen name="space"   options={{ title: "Space" }} />
+      <Tabs.Screen name="robot"   options={{ title: "Robot" }}   listeners={tabResetListeners} />
+      <Tabs.Screen name="program" options={{ title: "Program" }} listeners={tabResetListeners} />
+      <Tabs.Screen name="control" options={{ title: "Control" }} listeners={tabResetListeners} />
+      <Tabs.Screen name="io"      options={{ title: "I/O" }}     listeners={tabResetListeners} />
+      <Tabs.Screen name="space"   options={{ title: "Space" }}   listeners={tabResetListeners} />
     </Tabs>
   );
 }

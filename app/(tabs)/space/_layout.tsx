@@ -16,6 +16,10 @@ export default function SpaceLayout() {
       <Stack.Screen name="stacks"     options={{ headerShown: false }} />
       <Stack.Screen name="stack-edit" options={{ headerShown: false }} />
       <Stack.Screen name="stack-teach" options={{ headerShown: false }} />
+      <Stack.Screen name="conveyors"     options={{ headerShown: false }} />
+      <Stack.Screen name="conveyor-edit" options={{ headerShown: false }} />
+      <Stack.Screen name="view-3d"      options={{ headerShown: false }} />
+      <Stack.Screen name="scene-editor" options={{ headerShown: false }} />
     </Stack>
   );
 }

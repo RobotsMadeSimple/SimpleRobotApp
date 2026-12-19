@@ -15,23 +15,42 @@ import {
   type,
 } from "@/src/components/ui/kit";
 import { Tool } from "@/src/models/robotModels";
+import { motionWarningSuffix } from "@/src/models/robotActivity";
 import { useRobotStatus, useTools } from "@/src/providers/RobotProvider";
 import { robotClient } from "@/src/services/RobotConnectService";
-import { Edit2, Plus, Wrench } from "lucide-react-native";
-import { router } from "expo-router";
-import { Pressable, StyleSheet, Text, View } from "react-native";
+import { Plus, Wrench } from "lucide-react-native";
+import { usePushOnce } from "@/src/hooks/usePushOnce";
+import { Image, StyleSheet, Text, View } from "react-native";
 import { appAlert } from "@/src/components/ui/AppAlert";
+import { Space3DToggle, SpaceList3DLayout, useRememberedFlag } from "@/src/components/space/space3d";
+import type { Cell3DOptions, Cell3DPreview } from "@/src/components/ui/cell3d/bridge";
+import { useMemo } from "react";
+
+// The optional 3D view: the active tool's TCP at the live flange. No saved points belong to a
+// tool, so they start hidden (the Points chip shows them all).
+const VIEW3D_OPTIONS: Cell3DOptions = { points: false, locals: false, sets: false, toggles: ["points", "locals", "sets"], fit: "robot" };
 
 // ── Main page ─────────────────────────────────────────────────────────────────
 
 export default function ToolsPage() {
+  const pushOnce = usePushOnce();
   const tools      = useTools();
   const status     = useRobotStatus();
   const activeTool = status.activeTool;
 
+  // Optional live 3D (hidden by default, remembered on this device): the selected (active) tool's
+  // TCP drawn at the flange, by its stable id.
+  const [show3d, setShow3d] = useRememberedFlag("space.tools.view3d", false);
+  const activeToolId = (status as { activeToolId?: unknown }).activeToolId;
+  const selected = tools.find(t => (typeof activeToolId === "string" && activeToolId ? t.id === activeToolId : t.name === activeTool)) ?? null;
+  const toolPreview = useMemo<Cell3DPreview | null>(
+    () => (selected ? { kind: "tool", id: selected.id, name: selected.name, x: selected.x, y: selected.y, z: selected.z } : null),
+    [selected],
+  );
+
   // Each tool is edited on its own page, linked by the tool's stable id.
   function openEdit(tool: Tool) {
-    if (tool.id) router.push(`/space/tool-edit?id=${encodeURIComponent(tool.id)}`);
+    if (tool.id) pushOnce(`/space/tool-edit?id=${encodeURIComponent(tool.id)}`);
   }
 
   function confirmDelete(name: string) {
@@ -45,16 +64,28 @@ export default function ToolsPage() {
     );
   }
 
-  function toggleActiveTool(name: string) {
-    robotClient.setActiveTool(activeTool === name ? "None" : name);
+  // Setting the active tool is confirmed first (and warns if the robot is live),
+  // since the radio is now a deliberate action separate from opening the editor.
+  function confirmSetTool(name: string, label: string) {
+    const clearing = name === "None";
+    appAlert(
+      clearing ? "Clear active tool" : "Set active tool",
+      (clearing ? "Use no tool (TCP at the flange origin)?" : `Make "${label}" the active tool?`) +
+        motionWarningSuffix(status, "tool"),
+      [
+        { text: "Cancel", style: "cancel" },
+        { text: clearing ? "Clear tool" : "Set tool", onPress: () => robotClient.setActiveTool(name) },
+      ]
+    );
   }
 
   // ── Render ─────────────────────────────────────────────────────────────────
 
   return (
     <View style={styles.container}>
-      <PageHeader title="Tools" subtitle="Define TCP offsets and pick the active tool" />
+      <PageHeader title="Tools" subtitle="Define TCP offsets and pick the active tool" right={<Space3DToggle on={show3d} onChange={setShow3d} />} />
 
+      <SpaceList3DLayout show={show3d} persistKey="space-tools" options={VIEW3D_OPTIONS} preview={toolPreview}>
       <Screen>
         <SectionHeader
           title="Saved tools"
@@ -68,7 +99,7 @@ export default function ToolsPage() {
             title="No Tool"
             subtitleNode={<Text style={styles.toolCoords}>Origin (0, 0, 0)</Text>}
             selected={activeTool === ""}
-            onPress={() => robotClient.setActiveTool("None")}
+            onPress={() => confirmSetTool("None", "No Tool")}
             style={styles.radioRowPad}
             right={
               activeTool === "" ? (
@@ -100,16 +131,25 @@ export default function ToolsPage() {
                   <RadioRow
                     title={tool.name}
                     subtitleNode={
-                      tool.description ? (
-                        <Text style={styles.toolDesc} numberOfLines={1}>{tool.description}</Text>
-                      ) : (
-                        <Text style={styles.toolCoords}>
-                          {tool.x.toFixed(1)}, {tool.y.toFixed(1)}, {tool.z.toFixed(1)}
+                      <View style={styles.toolSub}>
+                        {!!tool.description && (
+                          <Text style={styles.toolDesc} numberOfLines={1}>{tool.description}</Text>
+                        )}
+                        <Text style={styles.toolCoords} numberOfLines={1}>
+                          TCP {tool.x.toFixed(1)}, {tool.y.toFixed(1)}, {tool.z.toFixed(1)}
                         </Text>
-                      )
+                      </View>
                     }
                     selected={isActive}
-                    onPress={() => toggleActiveTool(tool.name)}
+                    onPress={() => openEdit(tool)}
+                    onRadioPress={() => confirmSetTool(tool.name, tool.name)}
+                    left={
+                      <View style={styles.thumb}>
+                        {tool.thumbnail
+                          ? <Image source={{ uri: tool.thumbnail }} style={styles.thumbImg} resizeMode="contain" />
+                          : <Wrench size={30} color={colors.textFaint} />}
+                      </View>
+                    }
                     style={[isActive && styles.toolRowActive, styles.radioRowPad]}
                     right={
                       <View style={styles.rowActions}>
@@ -118,17 +158,6 @@ export default function ToolsPage() {
                             <Text style={styles.activeChipText}>Active</Text>
                           </View>
                         )}
-                        {/* Edit */}
-                        <Pressable
-                          style={styles.iconBtn}
-                          onPress={() => openEdit(tool)}
-                          hitSlop={8}
-                          accessibilityRole="button"
-                          accessibilityLabel={`Edit ${tool.name}`}
-                        >
-                          <Edit2 size={16} color={colors.textMuted} />
-                        </Pressable>
-
                         {/* Delete */}
                         <DeleteIconButton style={styles.iconBtn} onPress={() => confirmDelete(tool.name)} />
                       </View>
@@ -146,10 +175,11 @@ export default function ToolsPage() {
           variant="dashed"
           label="New Tool"
           icon={<Plus size={16} color={colors.accent} />}
-          onPress={() => router.push("/space/tool-edit")}
+          onPress={() => pushOnce("/space/tool-edit")}
         />
 
       </Screen>
+      </SpaceList3DLayout>
     </View>
   );
 }
@@ -163,8 +193,10 @@ const styles = StyleSheet.create({
   },
 
   // ── Tool row ──────────────────────────────────────────────────────────────
+  // Tall rows like the I/O device cards: a large image plate with the name and details beside it.
   radioRowPad: {
     paddingHorizontal: spacing.md + 2,
+    paddingVertical: spacing.md,
   },
   toolRowActive: {
     backgroundColor: colors.accentSoft,
@@ -175,6 +207,21 @@ const styles = StyleSheet.create({
     gap: spacing.sm + 2,
   },
 
+  // Leading tool thumbnail (auto close-up of the tool model / user image), or a wrench when there's none.
+  thumb: {
+    width: 76,
+    height: 76,
+    borderRadius: radii.md,
+    backgroundColor: "#ffffff",
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: colors.border,
+    alignItems: "center",
+    justifyContent: "center",
+    overflow: "hidden",
+  },
+  thumbImg: { width: "100%", height: "100%" },
+
+  toolSub: { gap: 2, marginTop: 2 },
   toolDesc: {
     fontSize: 12,
     color: colors.textFaint,

@@ -283,7 +283,7 @@ function CameraConfigFields({
 // useIsWide/useWideContent screen per the kit README (Screen only supports a
 // single scrolling column).
 
-function CameraDetailPage({ camera }: { camera: CameraState }) {
+function CameraDetailPage({ camera, embedded }: { camera: CameraState; embedded?: boolean }) {
   const wideContent = useWideContent();
   const isWide = useIsWide();
   const [name,        setName]        = useState(camera.name);
@@ -321,10 +321,12 @@ function CameraDetailPage({ camera }: { camera: CameraState }) {
 
   return (
     <View style={{ flex: 1, backgroundColor: colors.background }}>
-      <PageHeader
-        title={camera.name}
-        subtitle={cameraSourceSummary(camera)}
-      />
+      {!embedded && (
+        <PageHeader
+          title={camera.name}
+          subtitle={cameraSourceSummary(camera)}
+        />
+      )}
       {(() => {
         const feed = camera.connected
           ? <CameraLiveFeed cameraId={camera.id} />
@@ -498,8 +500,9 @@ function NewCameraPage() {
 
 // ── Page ──────────────────────────────────────────────────────────────────────
 
-export default function CamerasPage() {
-  const { cameraId, addNew } = useLocalSearchParams<{ cameraId?: string; addNew?: string }>();
+export default function CamerasPage({ embedded, cameraId: cameraIdProp }: { embedded?: boolean; cameraId?: string } = {}) {
+  const params = useLocalSearchParams<{ cameraId?: string; addNew?: string }>();
+  const cameraId = cameraIdProp ?? params.cameraId;
   const [cameras, setCameras] = useState<CameraState[]>([]);
 
   useEffect(() => {
@@ -514,11 +517,11 @@ export default function CamerasPage() {
     if (!camera) {
       return (
         <View style={{ flex: 1, backgroundColor: colors.background }}>
-          <PageHeader title="Camera" subtitle="Loading…" />
+          {!embedded && <PageHeader title="Camera" subtitle="Loading…" />}
         </View>
       );
     }
-    return <CameraDetailPage camera={camera} />;
+    return <CameraDetailPage camera={camera} embedded={embedded} />;
   }
 
   return <NewCameraPage />;

@@ -2,7 +2,7 @@ import { usePaneLayout } from "@/src/components/ui/responsive";
 import { SpeedOverrideModal } from "@/src/components/ui/SpeedOverrideModal";
 import { ProgramStatus, ProgramSummary } from "@/src/models/robotModels";
 import { findBackgroundStatus } from "@/src/models/backgroundStatus";
-import { useBuiltPrograms, useConnected, useProgramSummaries, useRobotStatus } from "@/src/providers/RobotProvider";
+import { useBuiltPrograms, useProgramSummaries, useRobotStatusValue } from "@/src/providers/RobotProvider";
 import { useActionPending } from "@/src/hooks/useActionPending";
 import { robotClient } from "@/src/services/RobotConnectService";
 import { LocalProgramService } from "@/src/services/LocalProgramService";
@@ -233,7 +233,12 @@ function RunningCard({ p, isBuilt, anotherBuiltRunning, speedOverridePercent, on
 export default function ProgramScreen() {
   const programSummaries = useProgramSummaries();
   const builtPrograms    = useBuiltPrograms();
-  const robotStatus      = useRobotStatus();
+  // Only the status fields this page shows, so an arm move doesn't re-render the whole page.
+  const robotStatus      = {
+    backgroundPrograms:   useRobotStatusValue(s => s?.backgroundPrograms),
+    plugins:              useRobotStatusValue(s => s?.plugins),
+    speedOverridePercent: useRobotStatusValue(s => s?.speedOverridePercent),
+  };
   // Two columns only at desktop (≥1100); below that the NavRail sidebar is already
   // up, so the fixed 360px left column would squeeze the programs list into a
   // too-narrow right column and truncate its labels — keep single-column there.
@@ -241,19 +246,6 @@ export default function ProgramScreen() {
   const [visionCount,    setVisionCount]    = useState(0);
   const [localCount,     setLocalCount]     = useState(0);
   const [speedModalOpen, setSpeedModalOpen] = useState(false);
-  const [showVision,     setShowVision]     = useState(false);
-
-  // Re-run on (re)connect as well as on focus: if the controller starts while
-  // this tab is open, the focus-time request has already failed.
-  const connected = useConnected();
-  const loadVisionFlag = useCallback(() => {
-    if (!connected) return;
-    robotClient.getRobotConfig()
-      .then(cfg => setShowVision(cfg.enableCameras ?? false))
-      .catch(() => {});
-  }, [connected]);
-  useFocusEffect(loadVisionFlag);
-  useEffect(() => { loadVisionFlag(); }, [loadVisionFlag]);
 
   useFocusEffect(
     useCallback(() => {
@@ -399,26 +391,22 @@ export default function ProgramScreen() {
             iconColor: BACKGROUND_TINT.bg,
             onPress: () => router.navigate("/program/background"),
           },
-          ...(localCount > 0
-            ? [{
-                key: "local",
-                title: "Local Programs",
-                subtitle: `${localCount} ${localCount === 1 ? "draft on this device" : "drafts on this device"}`,
-                icon: <Smartphone size={20} color={LOCAL_TINT.color} />,
-                iconColor: LOCAL_TINT.bg,
-                onPress: () => router.navigate("/(tabs)/program/phone-programs"),
-              }]
-            : []),
-          ...(showVision
-            ? [{
-                key: "vision",
-                title: "Vision Programs",
-                subtitle: `${visionCount} ${visionCount === 1 ? "program" : "programs"}`,
-                icon: <ScanSearch size={20} color={VISION_TINT.color} />,
-                iconColor: VISION_TINT.bg,
-                onPress: () => router.navigate("/(tabs)/program/vision"),
-              }]
-            : []),
+          {
+            key: "local",
+            title: "Local Programs",
+            subtitle: `${localCount} ${localCount === 1 ? "draft on this device" : "drafts on this device"}`,
+            icon: <Smartphone size={20} color={LOCAL_TINT.color} />,
+            iconColor: LOCAL_TINT.bg,
+            onPress: () => router.navigate("/(tabs)/program/phone-programs"),
+          },
+          {
+            key: "vision",
+            title: "Vision Programs",
+            subtitle: `${visionCount} ${visionCount === 1 ? "program" : "programs"}`,
+            icon: <ScanSearch size={20} color={VISION_TINT.color} />,
+            iconColor: VISION_TINT.bg,
+            onPress: () => router.navigate("/(tabs)/program/vision"),
+          },
           {
             key: "plugins",
             title: "Plugins",

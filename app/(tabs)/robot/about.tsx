@@ -45,15 +45,13 @@ import { Picker } from "@react-native-picker/picker";
 import { ActivityIndicator, Animated, Image, Modal, Platform, StyleSheet, Text, TouchableOpacity, View } from "react-native";
 import Constants from "expo-constants";
 import * as WebBrowser from "expo-web-browser";
+import { robotImage, robotTypeLabel, ROBOT_TYPES } from "@/src/models/robotTypes";
 
 const CONTROLLER_REPO = "RobotsMadeSimple/SimpleRobotController";
 const APP_REPO        = "RobotsMadeSimple/SimpleRobotApp";
 const APP_APK_ASSET   = "SimpleRobotApp.apk";
 
-const robotImages: Record<string, any> = {
-  ASTRO: require("@/assets/images/ASTRO.png"),
-};
-const defaultRobotImage = require("@/assets/images/no-robot.png");
+
 
 // ── Small building blocks ─────────────────────────────────────────────────────
 
@@ -365,7 +363,7 @@ export default function AboutRobot() {
   // type change; the live controller type (status.robotType) is authoritative, so prefer it
   // so the image reflects the real robot right away.
   const resolvedType = status.robotType || robot.robotType;
-  const imageSource = robotImages[resolvedType] ?? defaultRobotImage;
+  const imageSource = robotImage(resolvedType);
   const isHoming = status.homingState !== "WaitingForStart";
   const controllerVersion = status.version && status.version !== "0.0.0" ? `v${status.version}` : "—";
   const isLinux = status.isLinux;
@@ -396,7 +394,7 @@ export default function AboutRobot() {
 
   const identityTypeValue = (
     <View style={styles.editableValue}>
-      <Text style={styles.identityValue} numberOfLines={1}>{robot.robotType || "—"}</Text>
+      <Text style={styles.identityValue} numberOfLines={1}>{robotTypeLabel(robot.robotType) || "—"}</Text>
       <TouchableOpacity
         onPress={openEdit}
         style={styles.inlineEditBtn}
@@ -775,8 +773,7 @@ export default function AboutRobot() {
               <Text style={styles.editLabel}>Robot Type</Text>
               <View style={styles.pickerWrapper}>
                 <Picker selectedValue={editType} onValueChange={setEditType} style={styles.picker} dropdownIconColor={colors.textMuted}>
-                  <Picker.Item label="ASTRO"      value="ASTRO" />
-                  <Picker.Item label="4-Axis CNC" value="CNC4Axis" />
+                  {ROBOT_TYPES.map(t => <Picker.Item key={t.value} label={t.label} value={t.value} />)}
                 </Picker>
               </View>
               <View style={styles.modalButtons}>

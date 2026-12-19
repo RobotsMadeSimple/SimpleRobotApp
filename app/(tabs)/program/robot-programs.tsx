@@ -4,7 +4,7 @@ import { BuiltProgram, ProgramSummary, imageDataUri } from "@/src/models/robotMo
 import { useBuiltPrograms, useProgramSummaries } from "@/src/providers/RobotProvider";
 import { isNotImplementedCommand, isUnsupportedCommand, robotClient } from "@/src/services/RobotConnectService";
 import { router } from "expo-router";
-import { Box, Clock, Cpu, FileDown, Layers, PlayCircle, Upload } from "lucide-react-native";
+import { Box, Clock, Cpu, FileDown, PlayCircle, Upload } from "lucide-react-native";
 import { useEffect, useState } from "react";
 import {
   Image,
@@ -197,24 +197,25 @@ export default function RobotProgramsScreen() {
   const stepTotal  = regularPrograms.reduce((n, bp) => n + bp.steps.length, 0);
   const lastSaved  = regularPrograms.reduce((ms, bp) => Math.max(ms, bp.lastUpdatedUnixMs ?? 0), 0);
 
-  const aside = isEmpty ? null : (
-    <>
-      <SectionHeader title="Summary" icon={Layers} />
+  const headerStats = isEmpty ? null : (
+    <View style={s.statRow}>
       <StatTile
         label="Programs"
         value={regularCards.length + externalCards.length}
         icon={Box}
         hint={externalCards.length > 0 ? `${externalCards.length} on robot only` : undefined}
+        style={s.statTile}
       />
       <StatTile
         label="Running now"
         value={runningNow}
         icon={PlayCircle}
         tint={runningNow > 0 ? [colors.success, colors.successSoft] : undefined}
+        style={s.statTile}
       />
-      <StatTile label="Steps total" value={stepTotal} icon={Cpu} />
-      {lastSaved > 0 && <StatTile label="Last saved" value={relativeTime(lastSaved)} icon={Clock} />}
-    </>
+      <StatTile label="Steps total" value={stepTotal} icon={Cpu} style={s.statTile} />
+      {lastSaved > 0 && <StatTile label="Last saved" value={relativeTime(lastSaved)} icon={Clock} style={s.statTile} />}
+    </View>
   );
 
   return (
@@ -241,7 +242,7 @@ export default function RobotProgramsScreen() {
       emptyIcon={<Box size={32} color={colors.textFaint} />}
       emptyTitle="No Programs"
       emptySubtitle="Create a program below to get started."
-      aside={aside}
+      headerStats={headerStats}
     >
       <SectionHeader
         title="Programs"
@@ -280,6 +281,8 @@ export default function RobotProgramsScreen() {
 // ── Styles ────────────────────────────────────────────────────────────────────
 
 const s = StyleSheet.create({
+  statRow:  { flexDirection: "row", flexWrap: "wrap", gap: spacing.md },
+  statTile: { flex: 1, minWidth: 130 },
   card: {
     flexDirection: "row", alignItems: "center",
     padding: spacing.md + 2, gap: spacing.md,

@@ -48,24 +48,25 @@ export default function BackgroundProgramsScreen() {
 
   const lastSaved = programs.reduce((ms, p) => Math.max(ms, p.lastUpdatedUnixMs ?? 0), 0);
 
-  const aside = programs.length > 0 ? (
-    <>
-      <SectionHeader title="Summary" icon={Layers} />
+  const headerStats = programs.length > 0 ? (
+    <View style={s.statRow}>
       <StatTile
         label="Background"
         value={programs.length}
         icon={Layers}
         tint={[BG_TINT, BG_SOFT]}
         hint={filtered.length !== programs.length ? `${filtered.length} shown` : undefined}
+        style={s.statTile}
       />
       <StatTile
         label="Running now"
         value={runningCount}
         icon={PlayCircle}
         tint={runningCount > 0 ? [colors.success, colors.successSoft] : undefined}
+        style={s.statTile}
       />
-      {lastSaved > 0 && <StatTile label="Last saved" value={relativeTime(lastSaved)} icon={Clock} />}
-    </>
+      {lastSaved > 0 && <StatTile label="Last saved" value={relativeTime(lastSaved)} icon={Clock} style={s.statTile} />}
+    </View>
   ) : null;
 
   return (
@@ -89,7 +90,7 @@ export default function BackgroundProgramsScreen() {
         "keeping a light in step. It can't move the arm, and it shares global variables with the main program."
       }
       topOverlay={<NotConnectedOverlay />}
-      aside={aside}
+      headerStats={headerStats}
     >
       <SectionHeader
         title="Background Programs"
@@ -167,6 +168,8 @@ function BackgroundRow({ program: p, status, onDelete }: {
 }
 
 const s = StyleSheet.create({
+  statRow:  { flexDirection: "row", flexWrap: "wrap", gap: spacing.md },
+  statTile: { flex: 1, minWidth: 130 },
   note: { fontSize: 12, color: colors.textMuted, lineHeight: 17, marginTop: -spacing.xs },
   card: {
     flexDirection: "row", alignItems: "center",

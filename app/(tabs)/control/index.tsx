@@ -17,7 +17,6 @@ import {
   StatusPill,
   type,
 } from "@/src/components/ui/kit";
-import { usePaneLayout } from "@/src/components/ui/responsive";
 import { useRobotStatus } from "@/src/providers/RobotProvider";
 import { robotClient } from "@/src/services/RobotConnectService";
 import { router } from "expo-router";
@@ -27,7 +26,6 @@ import {
   Cpu,
   Gamepad2,
   HomeIcon,
-  LocateFixed,
   OctagonX,
 } from "lucide-react-native";
 import { useState } from "react";
@@ -61,15 +59,19 @@ const HOMING_LABELS: Record<string, string> = {
 
 export default function Control() {
   const s = useRobotStatus();
-  // Two columns only at desktop (≥1100); below that the NavRail sidebar is already
-  // present, so the fixed 360px left column would strand the actions list in a
-  // too-narrow right column and truncate its labels — stay single-column.
-  const twoCol = usePaneLayout() === "desktop";
-
   const isHoming = !!s?.homingState && s.homingState !== "WaitingForStart";
   const homingLabel = s?.homingState ? (HOMING_LABELS[s.homingState] ?? s.homingState) : "";
 
-  type PendingAction = { label: string; sub: string; icon: React.ReactNode; run: () => void } | null;
+  type PendingAction = {
+    label: string;
+    sub: string;
+    icon: React.ReactNode;
+    run: () => void;
+    /** Primary button text (default "Confirm"). */
+    confirmLabel?: string;
+    /** An alternative action offered beneath the primary one (e.g. manual homing on the Home popup). */
+    secondary?: { label: string; run: () => void };
+  } | null;
   const [confirm, setConfirm] = useState<PendingAction>(null);
   const [homingOpen, setHomingOpen] = useState(false);
 
@@ -90,15 +92,11 @@ export default function Control() {
         label: "Home Robot",
         sub: "The robot will move to its home position. Make sure the workspace is clear.",
         icon: <HomeIcon size={28} color={colors.accent} />,
+        confirmLabel: "Home",
         run: () => robotClient.sendCommand("Home"),
+        // Secondary route from the same popup: set or zero a joint by hand, no motion.
+        secondary: { label: "Manual homing instead", run: () => { setConfirm(null); setHomingOpen(true); } },
       }),
-    },
-    {
-      label: "Manual Joint Homing",
-      sub: "Set or zero a joint to a known value — no motion",
-      icon: <LocateFixed size={20} color={colors.warning} />,
-      iconBg: colors.warningSoft,
-      onPress: () => setHomingOpen(true),
     },
   ];
 
@@ -179,18 +177,9 @@ export default function Control() {
       <PageHeader title="Control" subtitle="Move the robot and run manual actions" />
 
       <Screen>
-        {twoCol ? (
-          // Desktop: live position/status on the left, the action selectors on the right.
-          <View style={styles.wideRow}>
-            <View style={styles.wideLeftCol}>{posSection}</View>
-            <View style={styles.wideRightCol}>{actionsSection}</View>
-          </View>
-        ) : (
-          <>
-            {posSection}
-            {actionsSection}
-          </>
-        )}
+        {/* Status KPIs sit as a full-width row at the top (both widths); actions below. */}
+        {posSection}
+        {actionsSection}
       </Screen>
 
       {/* ── Confirmation modal ───────────────────────────────────────── */}
@@ -209,12 +198,21 @@ export default function Control() {
                   onPress={() => setConfirm(null)}
                 />
                 <Button
-                  label="Confirm"
+                  label={confirm?.confirmLabel ?? "Confirm"}
                   variant="primary"
                   style={styles.confirmBtnFlex}
                   onPress={() => { confirm?.run(); setConfirm(null); }}
                 />
               </View>
+              {/* Secondary route (e.g. manual homing) — a quieter alternative beneath the primary action. */}
+              {confirm?.secondary && (
+                <Button
+                  label={confirm.secondary.label}
+                  variant="ghost"
+                  style={styles.confirmSecondaryBtn}
+                  onPress={() => confirm.secondary!.run()}
+                />
+              )}
             </Card>
           </Pressable>
         </Pressable>
@@ -268,11 +266,6 @@ const styles = StyleSheet.create({
     flex: 1,
     backgroundColor: colors.background,
   },
-
-  // Wide: live position/status on a narrow left column, actions on the wider right.
-  wideRow:      { flexDirection: "row", gap: spacing.lg, alignItems: "flex-start" },
-  wideLeftCol:  { width: 360, gap: spacing.md },
-  wideRightCol: { flex: 1, gap: spacing.md },
 
   // ── Position card ────────────────────────────────────────────────────────
   badgeRow: {
@@ -335,6 +328,11 @@ const styles = StyleSheet.create({
 
   confirmBtnFlex: {
     flex: 1,
+  },
+
+  confirmSecondaryBtn: {
+    width: "100%",
+    marginTop: spacing.sm,
   },
 
   // ── Manual joint homing sheet ────────────────────────────────────────────

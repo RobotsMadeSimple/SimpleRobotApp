@@ -1,16 +1,23 @@
+import { motionBoardInfo } from "@/src/models/motionBoards";
 import {
   NotConnectedOverlay } from "@/src/components/ui/NotConnectedOverlay";
+import { PhoneProvider } from "@/src/components/provider/PhoneProvider";
 import { DeleteIconButton } from "@/src/components/ui/DeleteIconButton";
 import { useConnected,
   useIoDevices,
   useRelayIO,
-  useRobotStatus } from "@/src/providers/RobotProvider";
+  useRobotStatusValue,
+  useSerialDevices } from "@/src/providers/RobotProvider";
 import { robotClient } from "@/src/services/RobotConnectService";
 import { AuxDeviceState,
   CameraState,
-  DeviceState } from "@/src/models/robotModels";
+  DeviceState,
+  firmwareLabel,
+  hasKnownFirmware } from "@/src/models/robotModels";
 import {
+  Cable,
   Camera,
+  ChevronRight,
   CircuitBoard,
   Cpu,
   Gauge,
@@ -21,7 +28,8 @@ import {
   WifiOff,
   X,
   } from "lucide-react-native";
-import { router, useFocusEffect } from "expo-router";
+import { useFocusEffect } from "expo-router";
+import { usePushOnce } from "@/src/hooks/usePushOnce";
 import React,
   { useCallback,
   useEffect,
@@ -39,16 +47,26 @@ import {
   View,
 } from "react-native";
 import { appAlert } from "@/src/components/ui/AppAlert";
+import { AnimatedPressable } from "@/src/components/ui/AnimatedPressable";
+import { withHaptic } from "@/src/components/ui/haptics";
 import { CameraCalibrationControls } from "@/src/components/ui/calibration/CameraCalibrationControls";
 import { cameraSourceSummary, cameraSourceTag, isPhoneCamera } from "@/src/components/ui/camera/cameraSource";
-import { FirmwareChip } from "@/src/components/ui/io/ioShared";
+import { LEGACY_FIRMWARE_TIP } from "@/src/components/ui/io/ioShared";
+import { AddSerialDeviceModal } from "@/src/components/ui/io/AddSerialDeviceModal";
 import { DEFAULT_PHONE_DEVICE_NAME } from "@/src/components/provider/providerUtil";
+import { PaneWidthContext, usePaneLayout } from "@/src/components/ui/responsive";
+import StbPage from "./stb";
+import RelayPage from "./relay";
+import NanoPage from "./nanos";
+import AuxPage from "./auxiliary";
+import SerialPage from "./serial";
+import CamerasPage from "./cameras";
 
 import {
   Button,
-  Card,
   colors,
   Divider,
+  EmptyState,
   InfoTip,
   Input,
   ListRow,
@@ -77,7 +95,6 @@ type IOConfig = {
 
 function DeviceNavCard({
   icon,
-  iconBg,
   name,
   subtitle,
   connected,
@@ -85,71 +102,129 @@ function DeviceNavCard({
   onDelete,
   footer,
   tag,
-  statusPill,
-  leading,
+  fw,
+  fwKnown,
+  selected,
 }: {
   icon: React.ReactNode;
-  iconBg: string;
   name: string;
   subtitle: string;
   connected: boolean;
   onPress: () => void;
   onDelete?: () => void;
-  /** Extra strip under the row (camera calibration); turns the card into Card + flat row. */
+  /** Extra strip under the row (camera calibration). */
   footer?: React.ReactNode;
-  /** Small source tag before the status pill ("RTSP" / "HTTP" network cameras). */
+  /** Small source tag beside the name ("RTSP" / "HTTP" network cameras). */
   tag?: string | null;
-  /** Replaces the Connected/Offline pill (e.g. the Plugins summary). */
-  statusPill?: React.ReactNode;
-  /** Extra quiet accessory before the status pill (the board's firmware chip). */
-  leading?: React.ReactNode;
+  /** Firmware line under the name (e.g. "fw 1.1.0"), for boards that report it. */
+  fw?: string | null;
+  /** false → the firmware is legacy/unknown and gets the explainer tip. */
+  fwKnown?: boolean;
+  /** Wide master-detail: this is the open device (persistent highlight). */
+  selected?: boolean;
 }) {
-  const row = (
-    <ListRow
-      card={!footer}
-      style={footer ? styles.rowInCard : undefined}
-      title={name}
-      subtitle={subtitle}
-      icon={icon}
-      iconColor={iconBg}
-      onPress={onPress}
-      chevron
-      right={
-        <View style={styles.rowAccessories}>
-          {leading}
-          {!!tag && <StatusPill label={tag} tone="accent" />}
-          {statusPill ?? (
-            <StatusPill
-              label={connected ? "Connected" : "Offline"}
-              tone={connected ? "success" : "danger"}
-              dot
-            />
-          )}
-          {onDelete && <DeleteIconButton onPress={onDelete} style={styles.deleteBtn} />}
-        </View>
-      }
-    />
+  // Pointer hover (web / desktop): lift the card and tint its border. Harmless on touch.
+  const [hover, setHover] = useState(false);
+  // Split (foldable / tablet) master-detail gives the list a narrow column: shrink the image plate
+  // so the device name keeps its room.
+  const compact = usePaneLayout() === "split";
+
+  // On web a button-role pressable renders a real <button>, and a <button> may not contain another
+  // one. So the card is a plain View: the open-the-device pressable covers the image + name, and the
+  // card's own buttons (remove, camera Calibrate) sit beside it rather than inside it.
+  const open = withHaptic("selection", onPress);
+  return (
+    <View style={[styles.deviceCard, (hover || selected) && styles.deviceCardActive, selected && styles.deviceCardSelected]}>
+      <View style={styles.deviceRow}>
+        <AnimatedPressable
+          onPress={open}
+          onHoverIn={() => setHover(true)}
+          onHoverOut={() => setHover(false)}
+          style={styles.deviceMain}
+          accessibilityRole="button"
+          accessibilityLabel={name}
+        >
+          {/* The real device on a pure-white plate (device icon stands in until photos are added). */}
+          <View style={[styles.imagePanel, compact && styles.imagePanelCompact]}>{icon}</View>
+
+          <View style={styles.deviceBody}>
+            <View style={styles.nameRow}>
+              <Text style={type.title} numberOfLines={1}>{name}</Text>
+              {!!tag && <StatusPill label={tag} tone="accent" />}
+            </View>
+            {!!fw && (
+              <View style={styles.fwRow}>
+                <Text style={styles.fwText} numberOfLines={1}>{fw}</Text>
+                {fwKnown === false && <InfoTip size={12} text={LEGACY_FIRMWARE_TIP} />}
+              </View>
+            )}
+            {!!subtitle && <Text style={[type.subtitle, styles.deviceSub]} numberOfLines={1}>{subtitle}</Text>}
+          </View>
+        </AnimatedPressable>
+
+        {onDelete && <DeleteIconButton onPress={onDelete} style={styles.deleteBtn} />}
+        {/* Plain pressable (no button role) so the chevron still opens the device. */}
+        <Pressable
+          onPress={open}
+          onHoverIn={() => setHover(true)}
+          onHoverOut={() => setHover(false)}
+          style={styles.chevronHit}
+          accessible={false}
+        >
+          <ChevronRight size={18} color={colors.textFaint} />
+        </Pressable>
+      </View>
+
+      {footer}
+
+      {/* Online/offline as a status dot in the card's top-right corner. */}
+      <View
+        pointerEvents="none"
+        style={[styles.statusDot, { backgroundColor: connected ? colors.success : colors.danger }]}
+        accessibilityLabel={connected ? "Connected" : "Offline"}
+      />
+    </View>
   );
-  if (!footer) return row;
-  return <Card padded={false}>{row}{footer}</Card>;
 }
 
 // ── Page ──────────────────────────────────────────────────────────────────────
 
 export default function IoPage() {
   const ioDevices  = useIoDevices();
+  const serialDevices = useSerialDevices();
   const relay  = useRelayIO();
-  const status = useRobotStatus();
+  const driverConnected = useRobotStatusValue(s => s.driverConnected);
+  const motionDriver    = useRobotStatusValue(s => s.motionDriver);
+  const motionBoard     = useRobotStatusValue(s => s.motionBoard);
+  const board = motionBoardInfo(motionDriver, motionBoard);
+  // Device cards open their page once, even when double-tapped before it loads.
+  const pushOnce = usePushOnce();
 
   const [ioConfig,    setIoConfig]    = useState<IOConfig | null>(null);
   const [auxDevices,  setAuxDevices]  = useState<AuxDeviceState[]>([]);
   const [cameras,     setCameras]     = useState<CameraState[]>([]);
   const [devices,     setDevices]     = useState<DeviceState[]>([]);
   const [addModal,    setAddModal]    = useState(false);
+  const [addSerialOpen, setAddSerialOpen] = useState(false);
   const [enabling,    setEnabling]    = useState<keyof IOConfig | null>(null);
   // Add-Device modal → "Phone" opens a name step (set up the device; a phone links to it later).
   const [phoneNameStep, setPhoneNameStep] = useState(false);
   const [phoneName,     setPhoneName]     = useState(DEFAULT_PHONE_DEVICE_NAME);
+
+  // Wide master-detail: on split (foldables / tablets) and desktop, selecting a device opens its
+  // subpage inline in the right column (the device highlighted on the left) instead of navigating.
+  // Phones keep per-device navigation. Split gets a narrower list so the detail keeps room.
+  const pane = usePaneLayout();
+  const twoPane = pane !== "single";
+  type DetailSel = { type: "stb" | "nano" | "relay" | "aux" | "serial" | "camera" | "phone"; id?: string };
+  const [sel, setSel] = useState<DetailSel | null>(null);
+  // The right column's measured width: device pages size their layout to it, not the window.
+  const [detailWidth, setDetailWidth] = useState<number | null>(null);
+  const isSel = (type: DetailSel["type"], id?: string) => twoPane && sel?.type === type && sel?.id === id;
+  // Desktop → select (inline detail); otherwise navigate to the device's own page.
+  const openDevice = (type: DetailSel["type"], id: string | undefined, route: Parameters<typeof pushOnce>[0]) => {
+    if (twoPane) setSel({ type, id }); else pushOnce(route);
+  };
 
   // Which cards to show comes from the robot config. Load it when the tab gains
   // focus AND whenever the connection comes up: if the controller starts while
@@ -178,6 +253,8 @@ export default function IoPage() {
     // Refresh Nano + relay state so the IO summary cards reflect outputs a
     // running program changed, not the stale state from the last app action.
     robotClient.getIO().catch(() => {});
+    // Generic serial devices aren't gated by robot config — fetch their list directly.
+    robotClient.getSerialDevices().catch(() => {});
   }, [connected]);
 
   useFocusEffect(loadIoPage);
@@ -290,7 +367,7 @@ export default function IoPage() {
           robotClient.setRobotConfig({ enableCameras: true }).catch(() => {});
           setIoConfig(prev => prev ? { ...prev, enableCameras: true } : prev);
         }
-        router.push({ pathname: "/(tabs)/io/cameras", params: { addNew: "1" } });
+        pushOnce({ pathname: "/(tabs)/io/cameras", params: { addNew: "1" } });
       },
     },
   ];
@@ -327,11 +404,6 @@ export default function IoPage() {
     robotClient.getDevices().then(setDevices).catch(() => {});
   };
 
-  // Open the provider for a device so THIS phone starts feeding it (the "link" step).
-  const linkThisPhoneTo = (dev: DeviceState) => {
-    router.push({ pathname: "/(tabs)/io/phone-provider", params: { deviceId: dev.id, name: dev.name } });
-  };
-
   const removePhoneDevice = (dev: DeviceState) => {
     robotClient.removeDevice(dev.id).catch(() => {});
     // Also remove the backing phone camera this device owns (named after the device), so nothing is orphaned.
@@ -358,62 +430,83 @@ export default function IoPage() {
   const auxIds = new Set(auxDevices.map(d => d.deviceId));
   const nanoDevices = ioDevices.filter(n => !auxIds.has(n.id));
 
-  // Devices online/offline summary — STB4100 is always present; the rest only
+  // Devices online/offline summary — the motion board is always present; the rest only
   // count once their device type is enabled, mirroring the cards rendered below.
   const connectionFlags = ioConfig ? [
-    status.driverConnected,
+    driverConnected,
     ...(ioConfig.enableIoDevices ? nanoDevices.map(n => n.connected) : []),
     ...(ioConfig.enableRelayCard ? [relay?.connected ?? false] : []),
     ...(ioConfig.enableAuxAxis ? auxDevices.map(d => d.connected) : []),
     ...(ioConfig.enableCameras ? visibleCameras.map(c => c.connected) : []),
+    ...serialDevices.map(s => s.connected),
     ...phoneDevices.map(phoneDeviceLive),
   ] : [];
   const totalDevices   = connectionFlags.length;
   const onlineDevices  = connectionFlags.filter(Boolean).length;
   const offlineDevices = totalDevices - onlineDevices;
 
+  // Wide master-detail: the open device's own subpage, rendered inline (headerless) in the right pane.
+  const detailPanel =
+    !sel ? (
+      <View style={styles.detailEmpty}>
+        <EmptyState icon={<CircuitBoard size={32} color={colors.textFaint} />} title="Select a device"
+          subtitle="Choose a device on the left to view and control it here." />
+      </View>
+    ) : sel.type === "stb"    ? <StbPage embedded />
+      : sel.type === "relay"  ? <RelayPage embedded />
+      : sel.type === "nano"   ? <NanoPage embedded deviceId={sel.id} />
+      : sel.type === "aux"    ? <AuxPage embedded deviceId={sel.id} />
+      : sel.type === "camera" ? <CamerasPage embedded cameraId={sel.id} />
+      : sel.type === "phone"  ? <PhoneProvider embedded key={sel.id} deviceId={sel.id} deviceName={devices.find(d => d.id === sel.id)?.name} />
+      :                         <SerialPage embedded deviceId={sel.id} />;
+
   return (
     <View style={styles.container}>
       <NotConnectedOverlay />
       <PageHeader title="I/O" subtitle="Connected devices, pins, and peripherals" />
 
+      <View style={twoPane ? styles.wideRow : styles.flex1}>
+      <View style={twoPane ? (pane === "desktop" ? styles.listCol : styles.listColSplit) : styles.flex1}>
       <Screen>
         {ioConfig && (
-          <View style={styles.statRow}>
-            <StatTile label="Devices" value={totalDevices} icon={CircuitBoard} style={styles.statTile} />
-            <StatTile label="Online" value={onlineDevices} icon={Wifi}
-                      tint={[colors.success, colors.successSoft]} style={styles.statTile} />
-            <StatTile label="Offline" value={offlineDevices} icon={WifiOff}
-                      tint={[colors.danger, colors.dangerSoft]} style={styles.statTile} />
+          // In the master-detail list column the three counts share one row (no icons, tighter padding).
+          <View style={[styles.statRow, twoPane && styles.statRowNarrow]}>
+            <StatTile label="Devices" value={totalDevices} icon={twoPane ? undefined : CircuitBoard}
+                      style={[styles.statTile, twoPane && styles.statTileNarrow]} />
+            <StatTile label="Online" value={onlineDevices} icon={twoPane ? undefined : Wifi}
+                      tint={[colors.success, colors.successSoft]} style={[styles.statTile, twoPane && styles.statTileNarrow]} />
+            <StatTile label="Offline" value={offlineDevices} icon={twoPane ? undefined : WifiOff}
+                      tint={[colors.danger, colors.dangerSoft]} style={[styles.statTile, twoPane && styles.statTileNarrow]} />
           </View>
         )}
 
         <SectionHeader
           title="Devices"
-          right={<InfoTip text="STB4100 is the robot's built-in I/O board and is always available. Add Nano boards, a relay board, aux stepper axes, or cameras for extra I/O — each becomes its own card below." />}
+          right={<InfoTip text={`${board.name} is the robot's motion board and its I/O is always available. Add Nano boards, a relay board, aux stepper axes, or cameras for extra I/O — each becomes its own card below.`} />}
         />
 
-        {/* STB4100 — always visible, 1 card */}
+        {/* The motion board (STB4100 or the serial step board) — always visible, 1 card */}
         <DeviceNavCard
-          icon={<CircuitBoard size={20} color={colors.success} />}
-          iconBg={colors.successSoft}
-          name="STB4100"
-          subtitle="STB4100 · USB HID"
-          connected={status.driverConnected}
-          onPress={() => router.push("/(tabs)/io/stb")}
+          icon={<CircuitBoard size={34} color={colors.success} />}
+          name={board.name}
+          subtitle={board.subtitle}
+          connected={driverConnected}
+          selected={isSel("stb")}
+          onPress={() => openDevice("stb", undefined, "/(tabs)/io/stb")}
         />
 
         {/* One card per Nano device (aux-stepper spare-pin IO is shown under its Aux card) */}
         {ioConfig?.enableIoDevices && nanoDevices.map((nano, idx) => (
           <DeviceNavCard
             key={nano.id}
-            icon={<Cpu size={20} color="#4f46e5" />}
-            iconBg="#eef2ff"
+            icon={<Cpu size={34} color="#4f46e5" />}
             name={nano.name}
             subtitle={nano.name}
             connected={nano.connected}
-            leading={<FirmwareChip device={nano} />}
-            onPress={() => router.push({ pathname: "/(tabs)/io/nanos", params: { deviceId: nano.id } })}
+            fw={firmwareLabel(nano)}
+            fwKnown={hasKnownFirmware(nano)}
+            selected={isSel("nano", nano.id)}
+            onPress={() => openDevice("nano", nano.id, { pathname: "/(tabs)/io/nanos", params: { deviceId: nano.id } })}
             onDelete={idx === 0 ? () => confirmRemove("Arduino Nano Devices", () => disableDeviceType("enableIoDevices")) : undefined}
           />
         ))}
@@ -421,12 +514,12 @@ export default function IoPage() {
         {/* Relay board — 1 card */}
         {ioConfig?.enableRelayCard && (
           <DeviceNavCard
-            icon={<Radio size={20} color="#0891b2" />}
-            iconBg="#ecfeff"
+            icon={<Radio size={34} color="#0891b2" />}
             name="USB Relay Board"
             subtitle="DCTTECH 4CH · HID"
             connected={relay?.connected ?? false}
-            onPress={() => router.push("/(tabs)/io/relay")}
+            selected={isSel("relay")}
+            onPress={() => openDevice("relay", undefined, "/(tabs)/io/relay")}
             onDelete={() => confirmRemove("USB Relay Board", () => disableDeviceType("enableRelayCard"))}
           />
         )}
@@ -435,13 +528,14 @@ export default function IoPage() {
         {ioConfig?.enableAuxAxis && auxDevices.map((dev, idx) => (
           <DeviceNavCard
             key={dev.deviceId}
-            icon={<Gauge size={20} color="#7c3aed" />}
-            iconBg="#ede9fe"
+            icon={<Gauge size={34} color="#7c3aed" />}
             name={dev.deviceName}
             subtitle={`${dev.deviceId}${dev.portName ? ` · ${dev.portName}` : ""}`}
             connected={dev.connected}
-            leading={<FirmwareChip device={dev} />}
-            onPress={() => router.push({ pathname: "/(tabs)/io/auxiliary", params: { deviceId: dev.deviceId } })}
+            fw={firmwareLabel(dev)}
+            fwKnown={hasKnownFirmware(dev)}
+            selected={isSel("aux", dev.deviceId)}
+            onPress={() => openDevice("aux", dev.deviceId, { pathname: "/(tabs)/io/auxiliary", params: { deviceId: dev.deviceId } })}
             onDelete={idx === 0 ? () => confirmRemove("Aux Stepper Axes", () => disableDeviceType("enableAuxAxis")) : undefined}
           />
         ))}
@@ -457,12 +551,12 @@ export default function IoPage() {
           return (
             <DeviceNavCard
               key={dev.id}
-              icon={<Smartphone size={20} color={colors.accent} />}
-              iconBg={colors.accentSoft}
+              icon={<Smartphone size={34} color={colors.accent} />}
               name={dev.name}
               subtitle={subtitle}
               connected={live}
-              onPress={() => linkThisPhoneTo(dev)}
+              selected={isSel("phone", dev.id)}
+              onPress={() => openDevice("phone", dev.id, { pathname: "/(tabs)/io/phone-provider", params: { deviceId: dev.id, name: dev.name } })}
               onDelete={() => confirmRemove(dev.name, () => removePhoneDevice(dev))}
             />
           );
@@ -472,15 +566,29 @@ export default function IoPage() {
         {ioConfig?.enableCameras && visibleCameras.map(cam => (
           <DeviceNavCard
             key={cam.id}
-            icon={<Camera size={20} color={colors.accent} />}
-            iconBg={colors.accentSoft}
+            icon={<Camera size={34} color={colors.accent} />}
             name={cam.name}
             subtitle={`${cameraSourceSummary(cam)} · ${cam.targetFps}fps`}
             tag={cameraSourceTag(cam)}
             connected={cam.connected}
-            onPress={() => router.push({ pathname: "/(tabs)/io/cameras", params: { cameraId: cam.id } })}
+            selected={isSel("camera", cam.id)}
+            onPress={() => openDevice("camera", cam.id, { pathname: "/(tabs)/io/cameras", params: { cameraId: cam.id } })}
             onDelete={() => confirmRemove(cam.name, () => robotClient.removeCamera(cam.id).catch(() => {}))}
             footer={<CameraCalibrationControls camera={cam} layout="footer" />}
+          />
+        ))}
+
+        {/* One card per generic serial device */}
+        {serialDevices.map(dev => (
+          <DeviceNavCard
+            key={dev.id}
+            icon={<Cable size={34} color="#0f766e" />}
+            name={dev.name}
+            subtitle={`${dev.portName} · ${dev.baudRate} baud`}
+            connected={dev.connected}
+            selected={isSel("serial", dev.id)}
+            onPress={() => openDevice("serial", dev.id, { pathname: "/(tabs)/io/serial", params: { deviceId: dev.id } })}
+            onDelete={() => confirmRemove(dev.name, () => robotClient.removeSerialDevice(dev.id).catch(() => {}))}
           />
         ))}
 
@@ -492,6 +600,15 @@ export default function IoPage() {
           onPress={() => setAddModal(true)}
         />
       </Screen>
+      </View>
+      {twoPane && (
+        <View style={styles.detailCol} onLayout={e => setDetailWidth(Math.round(e.nativeEvent.layout.width))}>
+          {detailWidth != null && (
+            <PaneWidthContext.Provider value={detailWidth}>{detailPanel}</PaneWidthContext.Provider>
+          )}
+        </View>
+      )}
+      </View>
 
       {/* Add Device — centered modal */}
       <Modal
@@ -568,6 +685,19 @@ export default function IoPage() {
                   onPress={() => { setPhoneName(DEFAULT_PHONE_DEVICE_NAME); setPhoneNameStep(true); }}
                   chevron
                 />
+                <Divider inset />
+
+                {/* A generic serial device — user picks a port and defines its own commands.
+                    Not gated by robot config; multiple are allowed. */}
+                <ListRow
+                  card={false}
+                  title="Generic Serial Device"
+                  subtitle="Any device on a serial port — define your own commands"
+                  icon={<Cable size={20} color="#0f766e" />}
+                  iconColor="#ccfbf1"
+                  onPress={() => { closeAddModal(); setAddSerialOpen(true); }}
+                  chevron
+                />
               </>
             )}
             </ScrollView>
@@ -575,6 +705,14 @@ export default function IoPage() {
         </Pressable>
         </KeyboardAvoidingView>
       </Modal>
+
+      {/* Generic serial device — a dedicated two-step add flow (pick port → name/baud/line ending) */}
+      <AddSerialDeviceModal
+        key={addSerialOpen ? "serial-add-open" : "serial-add-closed"}
+        visible={addSerialOpen}
+        onClose={() => setAddSerialOpen(false)}
+        onAdded={(id) => pushOnce({ pathname: "/(tabs)/io/serial", params: { deviceId: id } })}
+      />
     </View>
   );
 }
@@ -584,13 +722,84 @@ export default function IoPage() {
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: colors.background },
 
+  // Wide master-detail: device list on the left, the open device's subpage inline on the right.
+  flex1:     { flex: 1 },
+  wideRow:   { flex: 1, flexDirection: "row" },
+  // Desktop list column grows with the window (400 → 540) so the cards keep breathing room on big screens.
+  listCol:   { width: "32%", minWidth: 400, maxWidth: 540 },
+  listColSplit: { width: 340 },
+  detailCol: { flex: 1, borderLeftWidth: StyleSheet.hairlineWidth, borderLeftColor: colors.border },
+  detailEmpty: { flex: 1, alignItems: "center", justifyContent: "center", padding: spacing.xl },
+
   statRow:  { flexDirection: "row", flexWrap: "wrap", gap: spacing.md },
   statTile: { flex: 1, minWidth: 130 },
+  // Master-detail list column: keep all three counts on one row.
+  statTileNarrow: { minWidth: 0, paddingHorizontal: spacing.md },
+  statRowNarrow:  { flexWrap: "nowrap", gap: spacing.sm },
 
-  rowAccessories: { flexDirection: "row", alignItems: "center", gap: spacing.xs },
-  // ListRow's own card padding, for the flat row inside a camera card with a footer.
-  rowInCard: { paddingHorizontal: spacing.lg - 2, paddingTop: spacing.lg - 2, paddingBottom: spacing.md },
-  deleteBtn: { padding: spacing.xs + 2, marginLeft: 0 },
+  // ── Device card (mirrors the Robot connection cards) ─────────────────────────
+  // A taller card with the device on a white image plate, name + firmware + subtitle,
+  // a corner status dot, and a hover/press lift.
+  deviceCard: {
+    backgroundColor: colors.surface,
+    borderRadius: radii.lg,
+    borderWidth: 1,
+    borderColor: colors.border,
+    // Screen already adds a spacing.md gap between its children; pull the cards back together so the
+    // devices sit closer to each other than the default list rhythm.
+    marginBottom: -spacing.sm,
+    overflow: "hidden",
+    ...shadows.soft,
+  },
+  deviceCardActive: {
+    borderColor: colors.accent,
+    ...shadows.raised,
+  },
+  deviceCardSelected: {
+    backgroundColor: colors.accentSoft,
+  },
+  deviceRow: {
+    flexDirection: "row",
+    alignItems: "stretch",
+    paddingRight: spacing.md,
+  },
+  deviceMain: {
+    flex: 1,
+    minWidth: 0,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: spacing.md,
+    padding: spacing.md,
+    paddingRight: spacing.sm,
+  },
+  chevronHit: { justifyContent: "center", paddingLeft: spacing.xs },
+  imagePanel: {
+    width: 84,
+    height: 84,
+    borderRadius: radii.md,
+    backgroundColor: "#ffffff",
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: colors.border,
+    justifyContent: "center",
+    alignItems: "center",
+  },
+  imagePanelCompact: { width: 60, height: 60 },
+  deviceBody: { flex: 1, minWidth: 0, gap: 2 },
+  nameRow:    { flexDirection: "row", alignItems: "center", gap: spacing.sm, flexWrap: "wrap" },
+  fwRow:      { flexDirection: "row", alignItems: "center", gap: 3 },
+  fwText:     { ...type.mono, fontSize: 12, color: colors.textFaint },
+  deviceSub:  { marginTop: 1 },
+  statusDot: {
+    position: "absolute",
+    top: spacing.sm,
+    right: spacing.sm,
+    width: 11,
+    height: 11,
+    borderRadius: 6,
+    borderWidth: 2,
+    borderColor: colors.surface,
+  },
+  deleteBtn: { padding: spacing.xs + 2, marginLeft: 0, alignSelf: "center" },
 
   // ── Add Device modal ───────────────────────────────────────────────────────
   modalOuter: { flex: 1 },

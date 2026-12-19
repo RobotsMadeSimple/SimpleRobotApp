@@ -102,7 +102,7 @@ export function ExpressionHelperPanel({ variables, contextVariables, contextLabe
             </Section>
           )}
           {shownContext.length > 0 && (
-            <Section title={contextLabel ?? "Caller variables"}>
+            <Section title={contextLabel ?? "In scope"}>
               {shownContext.map(v => <Chip key={"c:" + v.id} label={"$" + v.name} onPress={() => insert(variableToken(v))} />)}
             </Section>
           )}

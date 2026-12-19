@@ -3,7 +3,9 @@ import { Check, Crosshair, Minus, Plus, RotateCcw, RotateCw } from "lucide-react
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AppState, AppStateStatus, StyleSheet, Text, View } from "react-native";
 
+import { SpaceEditLayout, SpacePreview3D } from "@/src/components/space/space3d";
 import { appAlert } from "@/src/components/ui/AppAlert";
+import type { Cell3DPreview } from "@/src/components/ui/cell3d/bridge";
 import { JogButton } from "@/src/components/ui/JogButton";
 import { Notice } from "@/src/components/ui/calibration/Notice";
 import { WizardStepper } from "@/src/components/ui/calibration/WizardStepper";
@@ -22,6 +24,7 @@ import {
 import { NotConnectedOverlay } from "@/src/components/ui/NotConnectedOverlay";
 import { useRobotStatus, useSelectedRobot, useTools } from "@/src/providers/RobotProvider";
 import { robotClient } from "@/src/services/RobotConnectService";
+import { isAstroType } from "@/src/models/robotTypes";
 
 // Jog keep-alive cadence — same contract as JogPad's heartbeat (replicated here so this
 // screen stays self-contained). The controller runs a continuous velocity profile with a
@@ -134,7 +137,7 @@ export default function TeachTcpScreen() {
   const status = useRobotStatus();
   const robot = useSelectedRobot();
   const tools = useTools();
-  const isAstro = (robot?.robotType ?? status.robotType) === "ASTRO";
+  const isAstro = isAstroType(robot?.robotType ?? status.robotType);
   const { id, name: nameParam } = useLocalSearchParams<{ id?: string; name?: string }>();
   const target = id ? tools.find(t => t.id === id) ?? null : null;
 
@@ -237,6 +240,12 @@ export default function TeachTcpScreen() {
     if (got.length < TOUCHES) return null;
     return solveTcp(got);
   }, [touches]);
+
+  // 3D preview on the review step: the solved tool tip on the bare flange (Z is left at 0).
+  const tcpPreview = useMemo<Cell3DPreview | null>(
+    () => (solution ? { kind: "tool", id: target?.id, name: name.trim() || "Tool", x: solution.tx, y: solution.ty, z: 0 } : null),
+    [solution, target?.id, name],
+  );
 
   const angleSpread = useMemo(() => {
     const got = touches.filter((t): t is Touch => !!t);
@@ -482,10 +491,20 @@ export default function TeachTcpScreen() {
           onBack={exit}
           onNavigate={href => leave(() => (href === editorHref ? goBack() : router.navigate(href as never)))}
         />
-        <Screen>
-          <WizardStepper steps={STEPS} current={step} reachable={reachable} onStep={goto} />
-          <View style={styles.bodyGap}>{body}</View>
-        </Screen>
+        <SpaceEditLayout
+          form={<>
+            <WizardStepper steps={STEPS} current={step} reachable={reachable} onStep={goto} />
+            <View style={styles.bodyGap}>{body}</View>
+          </>}
+          viewer={step > 0 ? (fill => (
+            <SpacePreview3D
+              preview={step === SAVE ? tcpPreview : null}
+              hint={step === SAVE ? (tcpPreview ? "Solved tool tip at the flange" : undefined) : "The solved tool tip shows on Save"}
+              collapsible={!fill}
+              fill={fill}
+            />
+          )) : null}
+        />
       </View>
     </>
   );

@@ -71,13 +71,15 @@ export function FieldGroup({ children }: { children: ReactNode }) {
  * right) split by hairlines; on desktop (≥1100) the card splits into two halves.
  */
 export function EditorCard({
-  left, right, stacked,
+  left, right, stacked, vertical,
 }: {
   left: ReactNode[];
   right: ReactNode[];
   stacked?: ReactNode[];
+  /** Force the stacked (single-column) layout even on desktop — e.g. beside a tall 3D viewer. */
+  vertical?: boolean;
 }) {
-  const isDesktop = usePaneLayout() === "desktop";
+  const isDesktop = usePaneLayout() === "desktop" && !vertical;
   const withDividers = (sections: ReactNode[]) =>
     sections.map((section, i) => (
       <Fragment key={i}>

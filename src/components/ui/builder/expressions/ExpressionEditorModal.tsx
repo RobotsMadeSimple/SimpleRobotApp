@@ -353,7 +353,7 @@ function EditorCard({
           )}
           {shownContext.length > 0 && (
             <>
-              <SectionHeader title={contextLabel ?? "Caller variables"} />
+              <SectionHeader title={contextLabel ?? "In scope"} />
               <View style={s.chipRow}>
                 {shownContext.map(v => (
                   <VarButton key={`ctx:${v.id}`} name={v.name} onPress={() => insertToken(variableToken(v))} />
@@ -620,7 +620,7 @@ export function ExpressionField({
           onClose={() => setHelperOpen(false)}
           variables={variables}
           contextVariables={contextVariables}
-          contextLabel={contextLabel ?? "Caller Variables"}
+          contextLabel={contextLabel ?? "In scope"}
           onInsert={stableInsert}
         />
       )}

@@ -5,6 +5,10 @@ import { AppState, AppStateStatus } from "react-native";
 import { haptic } from "@/src/components/ui/haptics";
 import { CartesianJogPanel, CartesianAxis } from "@/src/components/ui/jog/CartesianJogPanel";
 import { CartesianJoystickPanel } from "@/src/components/ui/jog/CartesianJoystickPanel";
+import { useGamepadJog } from "@/src/components/ui/jog/useGamepadJog";
+import { useKeyboardJog } from "@/src/components/ui/jog/useKeyboardJog";
+import { robotIsRunningProgram } from "@/src/models/robotActivity";
+import { useRobotStatusValue } from "@/src/providers/RobotProvider";
 import { JointJogPanel, JointAxis } from "@/src/components/ui/jog/JointJogPanel";
 
 // ── Speed map ─────────────────────────────────────────────────────────────────
@@ -19,11 +23,11 @@ const DEFAULT_SPEEDS = { Slow: 10, Normal: 100, Fast: 300 };
 // leave StopJog stuck behind a congested socket over WiFi (laggy start/stop).
 export const JOG_HEARTBEAT_MS = 150;
 
-// While a continuous jog is held we fire a rapid train of light impacts so the
-// robot "rumbles" under the finger (expo-haptics has no sustained vibration, so
-// this loop fakes one). ~60ms blurs the taps into a buzz without over-driving
-// the taptic engine. Native only — haptic() no-ops on web/Electron.
-const JOG_RUMBLE_MS = 60;
+// While a continuous jog is held we fire a train of the softest ticks so the
+// robot hums gently under the finger (expo-haptics has no sustained vibration, so
+// this loop fakes one). Kept deliberately subtle: selection ticks, spaced out.
+// Native only — haptic() no-ops on web/Electron.
+const JOG_RUMBLE_MS = 110;
 
 function buildSpeedMap(overrides?: { Slow: number; Normal: number; Fast: number }): Record<string, number> {
   const s = overrides ?? DEFAULT_SPEEDS;
@@ -54,6 +58,11 @@ type JogPadProps = {
   padStyle?:      JogPadStyle;
   /** Available height for the pad; panels scale down to fit it on short screens. */
   maxHeight?:     number;
+  /** The width the pad has (e.g. a layout column); defaults to the window width. */
+  width?:         number;
+  /** Web: jog with the keyboard (WASD / QE / Space / Shift). Only the Jog page turns this on, so
+   *  two pads on one screen (e.g. the fault-recovery overlay) never both answer a key. */
+  keyboard?:      boolean;
 };
 
 type Vec = { x: number; y: number; z: number; rz: number };
@@ -76,7 +85,7 @@ const jointVec = (joint: JointAxis, dir: number): Vec =>
  * into `joyRef` instead. The controller's jog profiler applies `targetVel = axis × speed`,
  * so a unit direction holds the selected speed and an analog (sub-unit) vector scales it.
  */
-export default function JogPad({ jogMode, selectedSpeed, speedOverrides, padStyle = "buttons", maxHeight }: JogPadProps) {
+export default function JogPad({ jogMode, selectedSpeed, speedOverrides, padStyle = "buttons", maxHeight, width, keyboard = false }: JogPadProps) {
   const speedMap = buildSpeedMap(speedOverrides);
   const isStep   = selectedSpeed.includes("mm");
   const joystick = padStyle === "joystick" && jogMode !== "Joint";
@@ -99,8 +108,8 @@ export default function JogPad({ jogMode, selectedSpeed, speedOverrides, padStyl
   // ── Rumble: a light-impact train for as long as a continuous jog is held ──────
   const startRumble = useCallback(() => {
     if (rumbleRef.current) return;
-    haptic("medium");                                        // a firm "engaged" tap on press
-    rumbleRef.current = setInterval(() => haptic("light"), JOG_RUMBLE_MS);
+    haptic("light");                                         // a light "engaged" tap on press
+    rumbleRef.current = setInterval(() => haptic("selection"), JOG_RUMBLE_MS);
   }, []);
   const stopRumble = useCallback(() => {
     if (rumbleRef.current) { clearInterval(rumbleRef.current); rumbleRef.current = null; }
@@ -218,6 +227,28 @@ export default function JogPad({ jogMode, selectedSpeed, speedOverrides, padStyl
     maybeStop();
   };
 
+  // ── Physical gamepad (Xbox-style, web) ────────────────────────────────────────
+  // Left stick → X/Y, right stick → Z, LB/RB → RZ. Feeds the same analog jog path as the on-screen
+  // joystick (so the heartbeat/watchdog and stop-on-release apply). Off in Joint mode, and off while a
+  // program is running — a bumped stick must never jog the arm mid-program. Starting a program
+  // mid-jog disables the hook, whose cleanup releases (stops) any active stick/bumper jog.
+  const programRunning = useRobotStatusValue(robotIsRunningProgram);
+  useGamepadJog({
+    enabled: jogMode !== "Joint" && !programRunning,
+    onXY: onJoyChange,
+    onXYRelease: onJoyRelease,
+    onZ: onJoyZChange,
+    onZRelease: onJoyZRelease,
+    onRzStart: (dir) => startCartesian("rz", dir),
+    onRzStop: (dir) => stopCartesian("rz", dir),
+  });
+  // Keyboard (web): same gating as the gamepad — XYZ / Tool only, never while a program runs.
+  useKeyboardJog({
+    enabled: keyboard && jogMode !== "Joint" && !programRunning,
+    onStart: startCartesian,
+    onStop: stopCartesian,
+  });
+
   // ── Render ────────────────────────────────────────────────────────────────────
   if (jogMode === "Joint") {
     return <JointJogPanel onStart={startJoint} onStopAxis={stopJoint} maxHeight={maxHeight} />;
@@ -232,8 +263,9 @@ export default function JogPad({ jogMode, selectedSpeed, speedOverrides, padStyl
         onStart={startCartesian}
         onStopAxis={stopCartesian}
         maxHeight={maxHeight}
+        width={width}
       />
     );
   }
-  return <CartesianJogPanel onStart={startCartesian} onStopAxis={stopCartesian} maxHeight={maxHeight} />;
+  return <CartesianJogPanel onStart={startCartesian} onStopAxis={stopCartesian} maxHeight={maxHeight} width={width} />;
 }

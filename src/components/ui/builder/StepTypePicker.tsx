@@ -345,7 +345,8 @@ function CategoryBanner({ cat }: { cat: StepCategory }) {
   );
 }
 
-const pt = StyleSheet.create({
+/** Shared with other searchable, grouped pickers (the vision editor's Add Tool / Add Filter). */
+export const pt = StyleSheet.create({
   // Centered overlay + card, matching the app's other modals (AppAlert, the
   // grid base-point picker) rather than a top-anchored dropdown.
   overlay: {

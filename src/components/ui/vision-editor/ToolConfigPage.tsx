@@ -2,7 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from "react";
 import { BackHandler, Image, ScrollView, StyleSheet, Switch, Text, TextInput, TouchableOpacity, View } from "react-native";
 import { AlertTriangle, Camera, Check, Crosshair, Pencil, Plus, Sparkles, X } from "lucide-react-native";
 import { Button, FormRow, PageHeader, SegmentedControl, accents, colors, radii, spacing } from "@/src/components/ui/kit";
-import { usePaneLayout, wide } from "@/src/components/ui/responsive";
+import { useVisionTwoPane, vpl } from "./visionLayout";
 import { DeleteIconButton } from "@/src/components/ui/DeleteIconButton";
 import { VisionFeedViewer } from "@/src/components/vision/VisionFeedViewer";
 import { StatusChip, fmtVisionValue, summarizeResult } from "@/src/components/ui/VisionResults";
@@ -61,9 +61,8 @@ export function ToolConfigPage({
   onTeachPreview: (image: string, region: Region) => Promise<TeachPreview>;
   onClose: () => void;
 }) {
-  const paneLayout = usePaneLayout();
-  const isWide  = paneLayout !== "single";
-  const isSplit = paneLayout === "split";
+  // Same two-pane layout as the program's main view (see visionLayout.ts).
+  const { twoPane: isWide, onLayout: onRootLayout } = useVisionTwoPane();
   const meta = TOOL_META[tool.type];
   const index = program.tools.findIndex(t => t.id === tool.id);
   const earlier = program.tools.slice(0, Math.max(0, index));
@@ -517,10 +516,10 @@ export function ToolConfigPage({
           </TouchableOpacity>
         }
       />
-      <View style={isWide ? st.wideRow : { flex: 1 }}>
+      <View style={isWide ? vpl.row : { flex: 1 }} onLayout={onRootLayout}>
         <ScrollView
           style={{ flex: 1 }}
-          contentContainerStyle={[{ padding: spacing.lg, gap: spacing.sm }, isWide && st.rightPaneContent]}
+          contentContainerStyle={vpl.editorContent}
           keyboardShouldPersistTaps="handled"
           showsVerticalScrollIndicator={false}
         >
@@ -528,7 +527,7 @@ export function ToolConfigPage({
           {settings}
         </ScrollView>
         {isWide && (
-          <ScrollView style={[st.feedPane, isSplit && wide.paneSplit]} contentContainerStyle={st.feedPaneContent} showsVerticalScrollIndicator={false}>
+          <ScrollView style={vpl.feedPane} contentContainerStyle={vpl.feedPaneContent} showsVerticalScrollIndicator={false}>
             {feedSection}
           </ScrollView>
         )}
@@ -705,13 +704,6 @@ function LimitRow({ label, isMain, live, limit, onChange, onRemove }: {
 }
 
 const st = StyleSheet.create({
-  wideRow: { flex: 1, flexDirection: "row", width: "100%" },
-  feedPane: {
-    width: "46%", minWidth: 420, maxWidth: 820, flexGrow: 0, flexShrink: 0,
-    borderLeftWidth: StyleSheet.hairlineWidth, borderLeftColor: colors.border,
-  },
-  feedPaneContent: { paddingHorizontal: 20, paddingTop: 18, paddingBottom: spacing.xl },
-  rightPaneContent: { width: "100%", maxWidth: 720, alignSelf: "center" },
   problem: {
     flexDirection: "row", alignItems: "center", gap: spacing.sm, padding: spacing.md,
     backgroundColor: colors.warningSoft, borderRadius: radii.md, borderWidth: 1, borderColor: colors.warningBorder,

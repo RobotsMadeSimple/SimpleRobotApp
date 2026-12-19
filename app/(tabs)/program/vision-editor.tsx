@@ -16,7 +16,8 @@ import {
 } from "react-native";
 import { appAlert } from "@/src/components/ui/AppAlert";
 import { accents, colors, spacing, radii, shadows, cautionRowStyle, CautionTriangle, InfoTip, PageHeader, StatusPill } from "@/src/components/ui/kit";
-import { wide, usePaneLayout, useWideContent } from "@/src/components/ui/responsive";
+import { useWideContent } from "@/src/components/ui/responsive";
+import { useVisionTwoPane, vpl } from "@/src/components/ui/vision-editor/visionLayout";
 import { DragHandle } from "@/src/components/ui/builder/StepRow";
 import { useDragReorder } from "@/src/components/ui/useDragReorder";
 import { CameraPickerModal } from "@/src/components/ui/vision-editor/CameraPickerModal";
@@ -37,9 +38,9 @@ export default function VisionEditorScreen() {
   const initialProg    = useMemo(() => normalizeVisionProgram(JSON.parse(params.program)), []); // eslint-disable-line react-hooks/exhaustive-deps
   const initialRunning = params.runningIds ? new Set<string>(JSON.parse(params.runningIds)) : new Set<string>();
 
-  const paneLayout = usePaneLayout();
-  const isWide  = paneLayout !== "single";
-  const isSplit = paneLayout === "split";
+  // Same two-pane layout as the tool and layer pages (see visionLayout.ts): measured on the page,
+  // so a wide window with the sidebar nav still stacks when the columns would get too narrow.
+  const { twoPane: isWide, onLayout: onBodyLayout } = useVisionTwoPane();
   const wideContent = useWideContent();
   const [program, setProgram]     = useState<VisionProgram>(initialProg);
   const [name, setName]           = useState(initialProg.name);
@@ -256,6 +257,22 @@ export default function VisionEditorScreen() {
     setPage({ kind: "layer", id: l.id });
   }
 
+  // A copy reads the same input and gets fresh filter ids; no tool moves onto it.
+  function duplicateLayer(l: ImageLayer) {
+    const copy: ImageLayer = {
+      ...JSON.parse(JSON.stringify(l)),
+      id: newVisionId("l"),
+      name: `${l.name} (copy)`,
+      filters: l.filters.map(f => ({ ...JSON.parse(JSON.stringify(f)), id: newVisionId("f") })),
+    };
+    setProgram(p => {
+      const i = p.layers.findIndex(x => x.id === l.id);
+      const layers = [...p.layers];
+      layers.splice(i + 1, 0, copy);
+      return { ...p, layers };
+    });
+  }
+
   function deleteLayer(l: ImageLayer) {
     const users = program.tools.filter(t => t.input === l.id).length;
     appAlert("Delete layer", `Delete "${l.name}"?${users ? ` ${users} tool${users !== 1 ? "s" : ""} will read the camera image instead.` : ""}`, [
@@ -444,6 +461,21 @@ export default function VisionEditorScreen() {
     </View>
   );
 
+  const resultBlock = showResults && visionResult && (
+    <>
+      <View style={styles.sectionLabelRow}>
+        <Text style={styles.sectionLabel}>RESULT</Text>
+        <View style={{ flex: 1 }} />
+        <InfoTip text="The latest result of every enabled tool. A tool whose fixture was not found is not run, and counts as failed. Overall passes when every tool set to count toward it passes." />
+      </View>
+      <VisionResults result={visionResult} tools={program.tools} />
+    </>
+  );
+  const waitingNote = showResults && !visionResult && isRunning && (
+    <Text style={styles.waiting}>Waiting for the first result…</Text>
+  );
+
+  // Narrow (stacked) layout: a fixed-height feed in the shared scroll.
   const infoSection = (
     <>
       <VisionFeedViewer
@@ -458,19 +490,29 @@ export default function VisionEditorScreen() {
         placeholder={program.cameraId ? "Connecting to camera…" : "Select a camera above"}
       />
       <RunVisionButton isRunning={isRunning} transitioning={transitioning} onPress={toggleRunning} />
-      {showResults && visionResult && (
-        <>
-          <View style={styles.sectionLabelRow}>
-            <Text style={styles.sectionLabel}>RESULT</Text>
-            <View style={{ flex: 1 }} />
-            <InfoTip text="The latest result of every enabled tool. A tool whose fixture was not found is not run, and counts as failed. Overall passes when every tool set to count toward it passes." />
-          </View>
-          <VisionResults result={visionResult} tools={program.tools} />
-        </>
-      )}
-      {showResults && !visionResult && isRunning && (
-        <Text style={styles.waiting}>Waiting for the first result…</Text>
-      )}
+      {resultBlock}
+      {waitingNote}
+    </>
+  );
+
+  // Wide layout: the feed pane on the right, sized exactly like the tool and layer pages' previews
+  // (frame-shaped, capped at 560 high), with the Run button and results under it.
+  const wideInfoPane = (
+    <>
+      <VisionFeedViewer
+        ref={feedWebViewRef}
+        feedUrl={feedSourceUrl}
+        overlay={overlay}
+        isWide={isWide}
+        aspect={feedAspect}
+        onMessage={onFeedMessage}
+        onTapImagePoint={onFeedTap}
+        title={program.name || "Camera"}
+        placeholder={program.cameraId ? "Connecting to camera…" : "Select a camera above"}
+      />
+      <RunVisionButton isRunning={isRunning} transitioning={transitioning} onPress={toggleRunning} />
+      {resultBlock}
+      {waitingNote}
     </>
   );
 
@@ -511,6 +553,11 @@ export default function VisionEditorScreen() {
               </View>
               <ChevronRight size={16} color={colors.textFaint} />
             </TouchableOpacity>
+            {isWide && (
+              <TouchableOpacity onPress={() => duplicateLayer(l)} hitSlop={8} style={styles.iconBtn} accessibilityLabel="Duplicate layer">
+                <Copy size={15} color={colors.textMuted} />
+              </TouchableOpacity>
+            )}
             <DeleteIconButton size={15} style={styles.iconBtn} onPress={() => deleteLayer(l)} />
           </View>
           </View>
@@ -633,11 +680,12 @@ export default function VisionEditorScreen() {
             }
           />
 
+          <View style={styles.body} onLayout={onBodyLayout}>
           {isWide ? (
-            <View style={styles.wideRow}>
+            <View style={vpl.row}>
               <ScrollView
-                style={styles.widePaneRight}
-                contentContainerStyle={[styles.content, styles.wideEditorContent]}
+                style={styles.scroll}
+                contentContainerStyle={vpl.editorContent}
                 keyboardShouldPersistTaps="handled"
                 keyboardDismissMode="on-drag"
                 showsVerticalScrollIndicator={false}
@@ -647,13 +695,8 @@ export default function VisionEditorScreen() {
                 {layersSection}
                 {toolsSection}
               </ScrollView>
-              <ScrollView
-                style={[styles.widePaneLeft, isSplit && wide.paneSplit]}
-                contentContainerStyle={styles.widePaneLeftContent}
-                keyboardShouldPersistTaps="handled"
-                showsVerticalScrollIndicator={false}
-              >
-                {infoSection}
+              <ScrollView style={vpl.feedPane} contentContainerStyle={vpl.feedPaneContent} showsVerticalScrollIndicator={false}>
+                {wideInfoPane}
               </ScrollView>
             </View>
           ) : (
@@ -671,6 +714,7 @@ export default function VisionEditorScreen() {
               {toolsSection}
             </ScrollView>
           )}
+          </View>
         </>
       )}
 
@@ -728,14 +772,7 @@ const styles = StyleSheet.create({
   scroll:  { flex: 1 },
   content: { padding: spacing.lg, gap: spacing.sm },
 
-  wideRow: { flex: 1, flexDirection: "row", width: "100%" },
-  widePaneLeft: {
-    width: "46%", minWidth: 420, maxWidth: 820, flexGrow: 0, flexShrink: 0,
-    borderLeftWidth: StyleSheet.hairlineWidth, borderLeftColor: colors.border,
-  },
-  widePaneLeftContent: { paddingHorizontal: 20, paddingTop: 18, paddingBottom: spacing.xxl, gap: spacing.sm },
-  widePaneRight: { flex: 1 },
-  wideEditorContent: { width: "100%", maxWidth: 720, alignSelf: "center" },
+  body: { flex: 1 },
 
   saveStatusRow:  { flexDirection: "row", alignItems: "center", gap: 5 },
   saveStatusText: { fontSize: 13, color: colors.textMuted },

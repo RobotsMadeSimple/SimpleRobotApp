@@ -1,0 +1,7 @@
+{
+  "name": "gamepad",
+  "version": "0.1.0",
+  "description": "Native Android gamepad input (Xbox-style controllers) exposed to JS in a Web-Gamepad-API-like shape.",
+  "main": "index.ts",
+  "private": true
+}

@@ -2,7 +2,7 @@ import React, { useEffect, useRef, useState } from "react";
 import { BackHandler, ScrollView, StyleSheet, Switch, Text, TextInput, TouchableOpacity, View } from "react-native";
 import { AlertTriangle, Check, ChevronDown, ChevronRight, Plus } from "lucide-react-native";
 import { Button, PageHeader, accents, colors, radii, spacing } from "@/src/components/ui/kit";
-import { usePaneLayout, wide } from "@/src/components/ui/responsive";
+import { useVisionTwoPane, vpl } from "./visionLayout";
 import { DeleteIconButton } from "@/src/components/ui/DeleteIconButton";
 import { DragHandle } from "@/src/components/ui/builder/StepRow";
 import { useDragReorder } from "@/src/components/ui/useDragReorder";
@@ -13,7 +13,7 @@ import {
 import { ves } from "./visionEditorStyles";
 import { GroupCard, PickerRow, RefreshingImage } from "./EditorBits";
 import { ParamFields } from "./ParamFields";
-import { ChoiceSheet, FilterTypePicker } from "./ToolPickers";
+import { ChoiceSheet, FILTER_TINT, FilterIcon, FilterTypePicker } from "./ToolPickers";
 
 /**
  * Full-page editor for one image layer: name, input, the ordered filter stack and a live preview of
@@ -28,9 +28,8 @@ export function LayerEditorPage({ layer, program, previewUrl, aspect, onChange, 
   onChange: (next: ImageLayer) => void;
   onClose: () => void;
 }) {
-  const paneLayout = usePaneLayout();
-  const isWide  = paneLayout !== "single";
-  const isSplit = paneLayout === "split";
+  // Same two-pane layout as the program's main view (see visionLayout.ts).
+  const { twoPane: isWide, onLayout: onRootLayout } = useVisionTwoPane();
   const [selected, setSelected] = useState<string | null>(layer.filters[layer.filters.length - 1]?.id ?? null);
   const [adding, setAdding] = useState(false);
   const [inputOpen, setInputOpen] = useState(false);
@@ -127,6 +126,9 @@ export function LayerEditorPage({ layer, program, previewUrl, aspect, onChange, 
                 <View style={[st.num, open && { backgroundColor: accents.cyan }]}>
                   <Text style={[st.numText, open && { color: colors.onAccent }]}>{i + 1}</Text>
                 </View>
+                <View style={[st.fIcon, { backgroundColor: FILTER_TINT[f.type]?.bg ?? colors.surfaceMuted }]}>
+                  <FilterIcon type={f.type} size={16} />
+                </View>
                 <View style={{ flex: 1, minWidth: 0 }}>
                   <Text style={st.filterName}>{meta.label}</Text>
                   {!open && <Text style={st.filterSub} numberOfLines={1}>{filterSummary(f)}</Text>}
@@ -172,14 +174,14 @@ export function LayerEditorPage({ layer, program, previewUrl, aspect, onChange, 
           </TouchableOpacity>
         }
       />
-      <View style={isWide ? st.wideRow : { flex: 1 }}>
-        <ScrollView style={{ flex: 1 }} contentContainerStyle={[{ padding: spacing.lg, gap: spacing.sm }, isWide && st.rightPaneContent]}
+      <View style={isWide ? vpl.row : { flex: 1 }} onLayout={onRootLayout}>
+        <ScrollView style={{ flex: 1 }} contentContainerStyle={vpl.editorContent}
           keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false} scrollEnabled={!filterDrag.dragging}>
           {!isWide && preview}
           {editor}
         </ScrollView>
         {isWide && (
-          <ScrollView style={[st.feedPane, isSplit && wide.paneSplit]} contentContainerStyle={st.feedPaneContent} showsVerticalScrollIndicator={false}>
+          <ScrollView style={vpl.feedPane} contentContainerStyle={vpl.feedPaneContent} showsVerticalScrollIndicator={false}>
             {preview}
           </ScrollView>
         )}
@@ -214,13 +216,6 @@ export function filterSummary(f: VisionFilter): string {
 }
 
 const st = StyleSheet.create({
-  wideRow: { flex: 1, flexDirection: "row", width: "100%" },
-  feedPane: {
-    width: "46%", minWidth: 420, maxWidth: 820, flexGrow: 0, flexShrink: 0,
-    borderLeftWidth: StyleSheet.hairlineWidth, borderLeftColor: colors.border,
-  },
-  feedPaneContent: { paddingHorizontal: 20, paddingTop: 18, paddingBottom: spacing.xl },
-  rightPaneContent: { width: "100%", maxWidth: 720, alignSelf: "center" },
   previewCaption: { fontSize: 12, color: colors.textMuted },
   problem: {
     flexDirection: "row", alignItems: "center", gap: spacing.sm, padding: spacing.md,
@@ -236,6 +231,7 @@ const st = StyleSheet.create({
   filterCardOpen: { borderColor: accents.cyanBorder },
   filterHead: { flexDirection: "row", alignItems: "center", paddingLeft: spacing.sm, paddingRight: spacing.sm, paddingVertical: 10, gap: spacing.sm },
   filterTap: { flex: 1, minWidth: 0, flexDirection: "row", alignItems: "center", gap: 10 },
+  fIcon: { width: 30, height: 30, borderRadius: radii.sm, alignItems: "center", justifyContent: "center" },
   num: { width: 24, height: 24, borderRadius: 12, backgroundColor: colors.surfaceMuted, alignItems: "center", justifyContent: "center", borderWidth: 1, borderColor: colors.border },
   numText: { fontSize: 12, fontWeight: "700", color: colors.textSecondary },
   filterName: { fontSize: 14, fontWeight: "600", color: colors.text },

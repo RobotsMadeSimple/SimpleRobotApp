@@ -5,12 +5,8 @@ import { connectToRobot } from "@/src/services/robotConnect";
 import { Star } from "lucide-react-native";
 import React from "react";
 import { Image, Pressable, StyleSheet, Text, View } from "react-native";
+import { robotImage, robotTypeLabel } from "@/src/models/robotTypes";
 
-const robotImages: Record<string, any> = {
-  ASTRO: require("@/assets/images/ASTRO.png"),
-};
-
-const defaultRobotImage = require("@/assets/images/no-robot.png");
 
 export function RobotCard({ robot }: { robot: RobotInfo }) {
   useConnectionStore(); // re-render when the saved/star state changes
@@ -24,7 +20,7 @@ export function RobotCard({ robot }: { robot: RobotInfo }) {
     connectToRobot(robot);
   }
 
-  const imageSource = robotImages[robot.robotType] ?? defaultRobotImage;
+  const imageSource = robotImage(robot.robotType);
 
   return (
     <Card onPress={setRobot} style={styles.card}>
@@ -37,7 +33,7 @@ export function RobotCard({ robot }: { robot: RobotInfo }) {
         {/* Info */}
         <View style={styles.info}>
           <Text style={[type.title, styles.title]} numberOfLines={1}>{robot.robotName}</Text>
-          <Text style={styles.type} numberOfLines={1}>{robot.robotType}</Text>
+          <Text style={styles.type} numberOfLines={1}>{robotTypeLabel(robot.robotType)}</Text>
           <Text style={[type.mono, styles.subtext]} numberOfLines={1}>
             {robot.ipAddress}:{robot.port}
           </Text>

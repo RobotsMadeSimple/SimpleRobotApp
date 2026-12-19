@@ -49,7 +49,7 @@ function ConditionRow({
           placeholder="$enabled   ·   $speed > 5"
           variables={variables}
           contextVariables={contextVariables}
-          contextLabel="Caller Variables"
+          contextLabel="In scope"
           clearable={false}
         />
       </View>

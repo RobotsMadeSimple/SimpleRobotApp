@@ -14,6 +14,8 @@ type Props = {
   onStart:       (axis: CartesianAxis, direction: 1 | -1) => void;   // RZ bumpers
   onStopAxis:    (axis: CartesianAxis, direction: 1 | -1) => void;
   maxHeight?:    number;
+  /** The width the pad has (e.g. a layout column); defaults to the window width. */
+  width?:        number;
 };
 
 /**
@@ -23,9 +25,10 @@ type Props = {
  * time as X/Y.
  */
 export function CartesianJoystickPanel({
-  onJoyChange, onJoyRelease, onJoyZChange, onJoyZRelease, onStart, onStopAxis, maxHeight,
+  onJoyChange, onJoyRelease, onJoyZChange, onJoyZRelease, onStart, onStopAxis, maxHeight, width: widthProp,
 }: Props) {
-  const { width } = useWindowDimensions();
+  const { width: winWidth } = useWindowDimensions();
+  const width = widthProp ?? winWidth;
 
   const cellSize = Math.min((width - 24) / 4.5, 90);
   let zWidth   = Math.round(cellSize * 0.95);

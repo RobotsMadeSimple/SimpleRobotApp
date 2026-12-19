@@ -1,5 +1,5 @@
 import { ReactNode } from "react";
-import { StyleProp, StyleSheet, Text, View, ViewStyle } from "react-native";
+import { Pressable, StyleProp, StyleSheet, Text, View, ViewStyle } from "react-native";
 
 import { AnimatedPressable } from "@/src/components/ui/AnimatedPressable";
 import { withHaptic } from "@/src/components/ui/haptics";
@@ -10,8 +10,16 @@ type Props = {
   subtitle?: string;
   selected: boolean;
   onPress: () => void;
+  /**
+   * When set, the radio indicator becomes its own tap target that calls this,
+   * while a press on the rest of the row calls `onPress` (e.g. open the editor).
+   * Omit to keep the whole row — radio included — bound to `onPress`.
+   */
+  onRadioPress?: () => void;
   /** Trailing accessory (chip, edit/delete buttons). */
   right?: ReactNode;
+  /** Leading accessory shown between the radio and the title (e.g. a thumbnail). */
+  left?: ReactNode;
   /** Optional custom subtitle node in place of `subtitle` (e.g. mono coordinates). */
   subtitleNode?: ReactNode;
   /** Selected-state color when the page's identity isn't the accent blue (e.g. accents.purple). */
@@ -23,8 +31,13 @@ type Props = {
  * Flat selectable row with a radio indicator — active tool/local pickers,
  * base-point pickers. Stack inside a Card with Dividers.
  */
-export function RadioRow({ title, subtitle, subtitleNode, selected, onPress, right, tint, style }: Props) {
+export function RadioRow({ title, subtitle, subtitleNode, selected, onPress, onRadioPress, right, left, tint, style }: Props) {
   const activeColor = tint ?? colors.accent;
+  const radio = (
+    <View style={[styles.radio, selected && { borderColor: activeColor }]}>
+      {selected && <View style={[styles.radioDot, { backgroundColor: activeColor }]} />}
+    </View>
+  );
   return (
     <AnimatedPressable
       style={[styles.row, style]}
@@ -32,9 +45,20 @@ export function RadioRow({ title, subtitle, subtitleNode, selected, onPress, rig
       accessibilityRole="radio"
       accessibilityState={{ selected }}
     >
-      <View style={[styles.radio, selected && { borderColor: activeColor }]}>
-        {selected && <View style={[styles.radioDot, { backgroundColor: activeColor }]} />}
-      </View>
+      {onRadioPress ? (
+        <Pressable
+          onPress={withHaptic("selection", onRadioPress)}
+          hitSlop={10}
+          accessibilityRole="radio"
+          accessibilityState={{ selected }}
+          accessibilityLabel={`Set ${title} active`}
+        >
+          {radio}
+        </Pressable>
+      ) : (
+        radio
+      )}
+      {left}
       <View style={styles.body}>
         <Text style={[type.title, selected && { color: activeColor }]} numberOfLines={1}>
           {title}

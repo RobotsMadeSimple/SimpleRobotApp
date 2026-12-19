@@ -8,6 +8,7 @@ import { isNotImplementedCommand, robotClient } from "@/src/services/RobotConnec
 import { BuiltProgram, EditorMode, ListElementType, PluginStepContribution, Point, ProgramStep, ProgramVariable, StepType, ValidationProblem, imageDataUri, isStepEnabled, variableList } from "@/src/models/robotModels";
 import { findStep, mapStepTree, walkSteps } from "@/src/models/stepTree";
 import { router, useLocalSearchParams, useFocusEffect } from "expo-router";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 import {
   ArrowLeft,
   Camera,
@@ -26,6 +27,7 @@ import {
   Cpu,
   History as HistoryIcon,
   ImagePlus,
+  MousePointerClick,
   Plus,
   Power,
   Repeat,
@@ -71,7 +73,10 @@ import { BottomSheet } from "@/src/components/ui/BottomSheet";
 import { insertAt, locateStep, mapStepsById, moveRefusal, moveStep, removeStepsById, replaceStepById, sameScope, topSelected } from "@/src/components/ui/builder/stepEdits";
 import { conditionSummary } from "@/src/components/ui/builder/ConditionEditor";
 import { VarType, VariableEditModal } from "@/src/components/ui/builder/VariableEditModal";
+import { PointEditModal } from "@/src/components/ui/builder/PointEditModal";
 import { renameVariableInSteps, renameVariableInVariables } from "@/src/components/ui/builder/renameVariable";
+import { renameProgramPointInSteps } from "@/src/components/ui/builder/renamePoint";
+import { teachHandoff } from "@/src/services/teachHandoff";
 import {
   STEP_THEME, ScopeFrame, backfillPointIds, bodyFrames, bodyOf, caseValuesText, categoryForStep, getStepsAtScope,
   isBlockStep, newId, newStep, setStepsAtScope, stepDetail, stepLabel,
@@ -292,6 +297,39 @@ function BodyHeaderRow({ row, condition, onEdit, onAdd, onPaste, onEnter, disabl
   );
 }
 
+// Big programs (hundreds of steps) used to mount every StepRow at once when the editor opened —
+// each row allocates a reanimated value + a PanResponder, so that synchronous burst froze the UI
+// for a beat (the "Edit" tap felt stuck). Instead we paint the first screenful immediately and
+// grow the window a chunk per frame until the whole list is up. Small programs render in full at
+// once (done from the start), so their behaviour is unchanged.
+const REVEAL_INITIAL = 40;   // rows mounted on the first frame
+const REVEAL_CHUNK   = 60;   // rows added each following frame
+const REVEAL_ROW_EST = 64;   // px per not-yet-mounted row, to hold scroll height steady while filling
+
+function useProgressiveReveal(total: number) {
+  const totalRef = useRef(total);
+  useEffect(() => { totalRef.current = total; });
+  const [count, setCount] = useState(() => Math.min(total, REVEAL_INITIAL));
+  const [done, setDone] = useState(total <= REVEAL_INITIAL);
+  useEffect(() => {
+    if (done) return;
+    let raf = 0;
+    const tick = () => {
+      setCount(c => {
+        const next = c + REVEAL_CHUNK;
+        if (next >= totalRef.current) { setDone(true); return totalRef.current; }
+        raf = requestAnimationFrame(tick);
+        return next;
+      });
+    };
+    raf = requestAnimationFrame(tick);
+    return () => { if (raf) cancelAnimationFrame(raf); };
+  }, [done]);
+  // Once the list has fully revealed, always render the live total (so later scope switches, which
+  // rebuild `rows`, show in full with no re-reveal).
+  return done ? total : Math.min(count, total);
+}
+
 export default function BuilderScreen() {
   const { name: editName, isRoutine: isRoutineParam, isBackground: isBackgroundParam, source: sourceParam, callerName: callerNameParam } = useLocalSearchParams<{ name?: string; isRoutine?: string; isBackground?: string; source?: string; callerName?: string }>();
   const builtPrograms = useBuiltPrograms();
@@ -303,6 +341,8 @@ export default function BuilderScreen() {
   useStepCatalog(connected);
   const points        = usePoints();
   const paneLayout    = usePaneLayout();
+  // Bottom safe-area inset so the footer action bar clears the gesture/home strip (order cb0ddc7d).
+  const insets        = useSafeAreaInsets();
   const isWide        = paneLayout !== "single";
   const isSplit       = paneLayout === "split";
   const isLocalMode   = sourceParam === 'local';
@@ -323,7 +363,7 @@ export default function BuilderScreen() {
   }, { limit: 100 });
   const { doc, commit } = history;
   const {
-    name: programName, description, steps, variables,
+    name: programName, description, steps, variables, points: programPoints,
     isRoutine: isRoutineMode, isBackground: isBackgroundMode, killBackgroundOnStop,
   } = doc;
 
@@ -331,6 +371,12 @@ export default function BuilderScreen() {
     commit(d => ({ ...d, steps: typeof u === "function" ? u(d.steps) : u })), [commit]);
   const setVariables = useCallback((u: SetStateAction<ProgramVariable[]>) =>
     commit(d => ({ ...d, variables: typeof u === "function" ? u(d.variables) : u })), [commit]);
+  const setProgramPoints = useCallback((u: SetStateAction<Point[]>) =>
+    commit(d => ({ ...d, points: typeof u === "function" ? u(d.points) : u })), [commit]);
+  // Points this program can resolve: its OWN points first (same precedence as the controller's
+  // composite), then the global library. Used for step summaries, search, and id-backfill so a step
+  // targeting a program point resolves instead of reading as "missing".
+  const allPoints = useMemo(() => [...programPoints, ...points], [programPoints, points]);
   // Typing coalesces, so one undo reverts a burst of keystrokes rather than one letter.
   const setProgramName = (name: string) => commit(d => ({ ...d, name }), { coalesceKey: "name" });
   const setDescription = (description: string) => commit(d => ({ ...d, description }), { coalesceKey: "description" });
@@ -356,7 +402,9 @@ export default function BuilderScreen() {
   const markSaved = (d: EditorDoc) => setSavedSnapshot(docSnapshot(d));
   const isDirty = useMemo(() => docSnapshot(doc) !== savedSnapshot, [doc, savedSnapshot]);
 
-  const contextVariables = useMemo(() => {
+  // A routine borrows its caller program's variables as context (so $args read in the routine body
+  // resolve and show up in the Insert panel).
+  const callerVariables = useMemo(() => {
     if (!isRoutineMode || !contextProgramName) return [];
     return builtPrograms.find(p => p.name === contextProgramName)?.variables ?? [];
   }, [isRoutineMode, contextProgramName, builtPrograms]);
@@ -689,6 +737,49 @@ export default function BuilderScreen() {
     setVariables(prev => prev.filter(v => v.id !== id));
   }
 
+  // ── Program point editor state ────────────────────────────────────────────
+
+  const [pointModalOpen, setPointModalOpen] = useState(false);
+  const [editingPoint,   setEditingPoint]   = useState<Point | null>(null);
+
+  function openNewPoint()           { setEditingPoint(null); setPointModalOpen(true); }
+  function openEditPoint(p: Point)  { setEditingPoint(p); setPointModalOpen(true); }
+
+  function saveProgramPoint(p: Point) {
+    // A rename refreshes the display name on every step linked to the point (links are id-first, so
+    // they survive regardless) — done in the same commit so steps + points stay consistent.
+    commit(d => {
+      const prev = d.points.find(x => x.id === p.id);
+      const isRename = !!prev && prev.name !== p.name;
+      const points = prev ? d.points.map(x => (x.id === p.id ? p : x)) : [...d.points, p];
+      const steps = isRename ? renameProgramPointInSteps(d.steps, p.id, p.name) : d.steps;
+      return { ...d, points, steps };
+    });
+  }
+
+  function deleteProgramPoint(id: string) {
+    setProgramPoints(prev => prev.filter(p => p.id !== id));
+  }
+
+  // Open the Jog page to teach this point's position. The Jog page captures the live pose and hands
+  // it back through teachHandoff; we consume it on focus below. router.push (not replace) keeps this
+  // builder — and its unsaved document — alive to return to.
+  function teachProgramPointOnJog(p: Point) {
+    router.push({ pathname: "/control/jog", params: { teachPointId: p.id, teachPointName: p.name, returnTo: "/program" } });
+  }
+
+  // Back from the Jog page: fold the captured pose into the matching point (undoable).
+  useFocusEffect(useCallback(() => {
+    const h = teachHandoff.take();
+    if (!h) return;
+    commit(d => ({
+      ...d,
+      points: d.points.map(p => p.id === h.pointId
+        ? { ...p, ...h.pose, untaught: false, lastUpdatedUnixMs: Date.now() }
+        : p),
+    }));
+  }, [commit]));
+
   // ── UI state ──────────────────────────────────────────────────────────────
 
   const [typePickerOpen, setTypePickerOpen] = useState(false);
@@ -720,6 +811,40 @@ export default function BuilderScreen() {
   useEffect(() => { scopeStackRef.current = scopeStack; }, [scopeStack]);
 
   const currentSteps = useMemo(() => getStepsAtScope(steps, scopeStack), [steps, scopeStack]);
+
+  // Variables created by the enclosing loops of the current scope — a Loop's index variable (its
+  // iteration count) and a For-Each's value variable. They aren't declared in the program's
+  // variable list, but they ARE in scope inside the loop body, so the Insert panel should offer
+  // them (e.g. $wi) and the editor shouldn't treat them as unknown. (Order 342ea12d.)
+  const scopeVariables = useMemo<ProgramVariable[]>(() => {
+    const out: ProgramVariable[] = [];
+    const seen = new Set<string>();
+    const add = (loopId: string, raw?: string) => {
+      const name = raw?.trim().replace(/^\$/, "");
+      if (!name) return;
+      const key = name.toLowerCase();
+      if (seen.has(key)) return;
+      seen.add(key);
+      // isComputed → read-only: the loop manages these, so they appear for reading/insertion but
+      // are kept out of assignment-target pickers (which filter by isAssignableVariable).
+      out.push({ id: `scope:${loopId}:${name}`, name, value: 0, isComputed: true });
+    };
+    for (let i = 0; i < scopeStack.length; i++) {
+      const frame = scopeStack[i];
+      if (frame.kind !== "loop") continue;
+      const loop = getStepsAtScope(steps, scopeStack.slice(0, i)).find(s => s.id === frame.stepId);
+      if (!loop) continue;
+      add(loop.id, loop.forEachIndexVariableName);
+      add(loop.id, loop.forEachValueVariableName);
+    }
+    return out;
+  }, [steps, scopeStack]);
+
+  // Context variables for the Insert panel / expression resolver = loop-scope vars (inner first)
+  // then the caller's. A single "In scope" label covers both (see contextLabel below).
+  const contextVariables = useMemo(
+    () => [...scopeVariables, ...callerVariables],
+    [scopeVariables, callerVariables]);
 
   // Mirror currentSteps in a ref so drag callbacks always see the latest scoped array
   const currentStepsRef = useRef(currentSteps);
@@ -816,8 +941,10 @@ export default function BuilderScreen() {
   // ── Visible rows + drag bars ──────────────────────────────────────────────
 
   const rows = useMemo(
-    () => buildRows(currentSteps, scopeStack, expanded, foldedSections, points),
-    [currentSteps, scopeStack, expanded, foldedSections, points]);
+    () => buildRows(currentSteps, scopeStack, expanded, foldedSections, allPoints),
+    [currentSteps, scopeStack, expanded, foldedSections, allPoints]);
+  // Window the initial mount so opening a long program is instant (see useProgressiveReveal).
+  const revealCount = useProgressiveReveal(rows.length);
   const draggedRef = useRef<string | null>(null);
   const rowDrag = useDragReorder(rows, next => dropRow(next));
   const rowRefs = useRef<Map<string, View>>(new Map());
@@ -871,8 +998,8 @@ export default function BuilderScreen() {
   const hits = useMemo(() => {
     const q = query.trim().toLowerCase();
     if (!q) return [] as string[];
-    return [...walkSteps(steps)].filter(({ step }) => searchText(step, points).includes(q)).map(x => x.step.id);
-  }, [query, steps, points]);
+    return [...walkSteps(steps)].filter(({ step }) => searchText(step, allPoints).includes(q)).map(x => x.step.id);
+  }, [query, steps, allPoints]);
   const hitSet = useMemo(() => new Set(hits), [hits]);
 
   // Show a hit: when it is not on screen, open the list it sits in; then scroll to it.
@@ -952,7 +1079,7 @@ export default function BuilderScreen() {
     } : {};
     // Self-migration: stamp a stable pointId onto any move step that still
     // references a point only by name, so renaming that point won't break it.
-    return { ...prog, ...page, editorMode, steps: backfillPointIds(prog.steps, points) };
+    return { ...prog, ...page, editorMode, steps: backfillPointIds(prog.steps, allPoints) };
   }
 
   async function save(): Promise<boolean> {
@@ -1049,9 +1176,14 @@ export default function BuilderScreen() {
   // scope is handled by the scope header above the steps pane instead.
   function exitBuilder() {
     if (selectMode) { exitSelect(); return; }
-    // Always back to the program list this program belongs to, not one step back in history.
+    // A routine opened from a program's "Enter" (callerName set) returns straight
+    // to that calling program — one step back in history — instead of jumping to
+    // the Routines list it was never navigated through. Otherwise, go to the
+    // program list this program belongs to rather than retracing history.
     const listHref = headerCrumbs[headerCrumbs.length - 2].href as string;
-    const leaveBuilder = () => router.dismissTo(listHref as never);
+    const leaveBuilder = (callerNameParam && router.canGoBack())
+      ? () => router.back()
+      : () => router.dismissTo(listHref as never);
     if (!isDirty) { leaveBuilder(); return; }
     appAlert(
       "Unsaved Changes",
@@ -1573,6 +1705,69 @@ export default function BuilderScreen() {
     </>
   );
 
+  // Program points — a sibling of the variables card. Each row teaches its position on the Jog page
+  // and can be targeted from a Move step (shown under "This program" in the point picker).
+  const pointsSection = (
+    <>
+      <View style={styles.sectionLabelRow}>
+        <Text style={styles.sectionLabel}>POINTS</Text>
+        {programPoints.length > 0 && <Text style={styles.sectionCount}>{programPoints.length}</Text>}
+        <View style={{ flex: 1 }} />
+        <InfoTip text="Points saved with this program. Add one, Teach it to a position on the robot, then target it from a Move step — program points appear under 'This program' in the point picker." />
+      </View>
+      <View style={styles.variablesCard}>
+        {programPoints.length === 0 ? (
+          <Text style={styles.varEmptyText}>
+            No program points yet. Tap + to add one, then Teach it to a position on the robot.
+          </Text>
+        ) : (
+          programPoints.map((p, i) => (
+            <React.Fragment key={p.id}>
+              {i > 0 && <View style={styles.varSep} />}
+              <TouchableOpacity style={styles.varRow} onPress={() => openEditPoint(p)} activeOpacity={0.7}>
+                <View style={styles.varInfo}>
+                  <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+                    <Text style={[styles.varName, { color: accents.cyan }]}>{p.name}</Text>
+                    {p.untaught && (
+                      <View style={{ backgroundColor: colors.warningSoft, borderRadius: 4, paddingHorizontal: 5, paddingVertical: 1, borderWidth: 1, borderColor: colors.warningBorder }}>
+                        <Text style={{ fontSize: 9, fontWeight: "700", color: colors.warning, letterSpacing: 0.3 }}>UNTAUGHT</Text>
+                      </View>
+                    )}
+                  </View>
+                  <Text style={styles.varDesc} numberOfLines={1}>
+                    {p.description
+                      ? p.description
+                      : p.untaught
+                        ? "Not taught yet"
+                        : `X ${p.x.toFixed(1)}  Y ${p.y.toFixed(1)}  Z ${p.z.toFixed(1)}  RZ ${p.rz.toFixed(1)}`}
+                  </Text>
+                </View>
+                <TouchableOpacity style={styles.pointTeachBtn} onPress={() => teachProgramPointOnJog(p)} activeOpacity={0.7}>
+                  <MousePointerClick size={13} color={colors.accent} />
+                  <Text style={styles.pointTeachText}>{p.untaught ? "Teach" : "Re-teach"}</Text>
+                </TouchableOpacity>
+                <DeleteIconButton
+                  size={14}
+                  onPress={() => appAlert("Delete Point", `Remove "${p.name}"? Steps using it will need a new target.`, [
+                    { text: "Cancel", style: "cancel" },
+                    { text: "Delete", style: "destructive", onPress: () => deleteProgramPoint(p.id) },
+                  ])}
+                />
+              </TouchableOpacity>
+            </React.Fragment>
+          ))
+        )}
+        <TouchableOpacity
+          style={[styles.varAddBtn, programPoints.length > 0 && styles.varAddBtnBorder]}
+          onPress={openNewPoint} activeOpacity={0.7}
+        >
+          <Plus size={13} color={accents.cyan} />
+          <Text style={[styles.varAddText, { color: accents.cyan }]}>Add Point</Text>
+        </TouchableOpacity>
+      </View>
+    </>
+  );
+
   const textView = (
     <TextView.TextProgramView
       program={validationProgram}
@@ -1643,7 +1838,7 @@ export default function BuilderScreen() {
             onPaste={canPaste ? () => pasteStep(atScope(scopeStack, 0)) : undefined}
             disabled={dragging}
           />
-          {rows.map((r, i) => {
+          {rows.slice(0, revealCount).map((r, i) => {
             const drop = rowDrag.dropAt(r.id, i);
             const nested = r.depth > 0;
             const indent = nested ? { marginLeft: (r.depth - 1) * INDENT + 6, paddingLeft: INDENT - 6, borderLeftWidth: 2, borderLeftColor: colors.border } : undefined;
@@ -1721,7 +1916,7 @@ export default function BuilderScreen() {
                   } : undefined}
                   onOpenCncBuilder={stepId => { void openCncBuilder(stepId); }}
                   problems={problemIndex.get(step.id)}
-                  points={points}
+                  points={allPoints}
                   breakpoint={breakpoints.has(step.id)}
                   running={runningStepId === step.id && (runSummary?.pausedAtStepId === step.id ? "paused" : true)}
                   searchHit={hitSet.has(step.id)}
@@ -1734,6 +1929,9 @@ export default function BuilderScreen() {
               </View>
             );
           })}
+          {revealCount < rows.length && (
+            <View style={{ height: (rows.length - revealCount) * REVEAL_ROW_EST }} pointerEvents="none" />
+          )}
         </View>
       )}
 
@@ -1762,9 +1960,12 @@ export default function BuilderScreen() {
   // bar — the bar's floating buttons can clip off-screen at some widths.
   // Exit is here too: the wide header has no back arrow, and leaving the
   // builder must still go through the unsaved-changes prompt.
-  const headerActions = isWide ? (
-    <View style={{ flexDirection: "row", gap: spacing.sm }}>
-      {editorTools("header")}
+  // Wide: the editing tools + Exit/Save live in a bottom action bar (like narrow) rather than
+  // crammed into the top-right of the header, which keeps the header to just the crumbs + title.
+  const wideFooter = isWide ? (
+    <View style={[styles.wideFooterBar, { paddingBottom: 12 + insets.bottom }]}>
+      {editorTools("footer")}
+      <View style={{ flex: 1 }} />
       <ActionButton
         label={inScope ? "Leave Block" : "Exit"}
         icon={<ArrowLeft size={14} color={colors.textSecondary} />}
@@ -1793,13 +1994,13 @@ export default function BuilderScreen() {
         onPress={handleSave}
       />
     </View>
-  ) : undefined;
+  ) : null;
 
   // Narrow: one bottom bar holds the editing tools (compact icon buttons) and the save
   // actions, Save filling what is left so it stays the main action. The tools scroll
   // sideways only if a very narrow screen can't fit them all.
   const narrowFooter = (
-    <View style={styles.bottomBar}>
+    <View style={[styles.bottomBar, { paddingBottom: 14 + insets.bottom }]}>
       <ScrollView
         horizontal
         showsHorizontalScrollIndicator={false}
@@ -1842,11 +2043,14 @@ export default function BuilderScreen() {
   // the same unsaved-changes prompt as the header's Exit button.
 
   const rootStepCount = steps.length;
-  const headerSubtitle = inScope
-    ? `${currentSteps.length} step${currentSteps.length !== 1 ? "s" : ""} in this block`
-    : `${programName.trim() ? programName.trim() : "Untitled"} · ${rootStepCount} step${rootStepCount !== 1 ? "s" : ""}` +
-      `${variables.length > 0 ? ` · ${variables.length} variable${variables.length !== 1 ? "s" : ""}` : ""}` +
-      `${isDirty ? " · unsaved changes" : ""}`;
+  const blockStepsLabel = `${currentSteps.length} step${currentSteps.length !== 1 ? "s" : ""} in this block`;
+  const programSubtitle =
+    `${programName.trim() ? programName.trim() : "Untitled"} · ${rootStepCount} step${rootStepCount !== 1 ? "s" : ""}` +
+    `${variables.length > 0 ? ` · ${variables.length} variable${variables.length !== 1 ? "s" : ""}` : ""}` +
+    `${isDirty ? " · unsaved changes" : ""}`;
+  // Narrow has a single header, so inside a block it reads the block's step count. Wide keeps the
+  // program description in the header and shows the block's own count in the right column instead.
+  const headerSubtitle = inScope ? blockStepsLabel : programSubtitle;
 
   const headerCrumbs = [
     { label: "Program", href: "/program" },
@@ -1871,9 +2075,8 @@ export default function BuilderScreen() {
       {isWide ? (
         <PageHeader
           title={builderTitle}
-          subtitle={headerSubtitle}
+          subtitle={programSubtitle}
           crumbs={headerCrumbs}
-          right={headerActions}
           onNavigate={guardedNavigate}
         />
       ) : (
@@ -1992,6 +2195,7 @@ export default function BuilderScreen() {
             >
               {metaSection}
               {variablesSection}
+              {pointsSection}
             </ScrollView>
             <View style={styles.widePaneRight}>
               {searchBar && <View style={styles.searchWrap}>{searchBar}</View>}
@@ -2002,6 +2206,7 @@ export default function BuilderScreen() {
                     <ArrowLeft size={16} color={colors.text} />
                   </TouchableOpacity>
                   <View style={styles.scopeTrailWrap}>{breadcrumbTrail}</View>
+                  <Text style={styles.scopeStepCount} numberOfLines={1}>{blockStepsLabel}</Text>
                 </View>
               )}
               <ScrollView
@@ -2026,6 +2231,7 @@ export default function BuilderScreen() {
               </ScrollView>
             </View>
           </View>
+          {wideFooter}
         </>
       ) : inScope ? (
         <>
@@ -2057,6 +2263,7 @@ export default function BuilderScreen() {
       >
         {metaSection}
         {variablesSection}
+        {pointsSection}
 
         {/* Steps (root level) */}
         <View style={styles.sectionLabelRow}>
@@ -2074,7 +2281,7 @@ export default function BuilderScreen() {
       )}
 
       <BottomSheet visible={rowMenu !== null} onClose={() => setRowMenu(null)}
-        title={rowMenu ? (rowMenu.name?.trim() || stepLabel(rowMenu, points)) : ""}>
+        title={rowMenu ? (rowMenu.name?.trim() || stepLabel(rowMenu, allPoints)) : ""}>
         {rowMenu && (() => {
           const m = rowMenu;
           const item = (label: string, sub: string, icon: React.ReactNode, onPress: () => void, danger?: boolean) => (
@@ -2125,6 +2332,7 @@ export default function BuilderScreen() {
         step={editingStep}
         variables={variables}
         contextVariables={contextVariables.length > 0 ? contextVariables : undefined}
+        programPoints={programPoints}
         scopeSteps={editingScope}
         stepIndex={editingStepIndex}
         onSave={updateStep}
@@ -2166,6 +2374,14 @@ export default function BuilderScreen() {
         isRoutine={isRoutineMode}
         onSave={saveVar}
         onClose={() => { setVarModalOpen(false); setEditingVar(null); }}
+      />
+      <PointEditModal
+        key={pointModalOpen ? (editingPoint?.id ?? "new") : "closed"}
+        visible={pointModalOpen}
+        point={editingPoint}
+        existingNames={programPoints.filter(p => p.id !== editingPoint?.id).map(p => p.name)}
+        onSave={saveProgramPoint}
+        onClose={() => { setPointModalOpen(false); setEditingPoint(null); }}
       />
 
       {/* Make Routine from selected steps */}
@@ -2449,6 +2665,7 @@ const styles = StyleSheet.create({
   },
   sectionLabelRow: { flexDirection: "row", alignItems: "center", gap: spacing.sm },
   headerExitBtn: {
+    flexDirection: "row", alignItems: "center", gap: spacing.xs + 2,
     backgroundColor: colors.surface,
     borderWidth: 1, borderColor: colors.border,
     borderRadius: radii.sm,
@@ -2501,6 +2718,14 @@ const styles = StyleSheet.create({
     borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.border,
   },
   varAddText: { fontSize: 13, fontWeight: "600", color: accents.purple },
+
+  // Program-point row's Teach / Re-teach affordance.
+  pointTeachBtn: {
+    flexDirection: "row", alignItems: "center", gap: 4,
+    paddingHorizontal: 8, paddingVertical: 5,
+    borderRadius: radii.sm, backgroundColor: colors.accentSoft,
+  },
+  pointTeachText: { fontSize: 12, fontWeight: "700", color: colors.accent },
 
   // ── Step cards ──────────────────────────────────────────────────────────────
 
@@ -2680,6 +2905,16 @@ const styles = StyleSheet.create({
   },
   scopeTrailWrap: {
     flex: 1, flexDirection: "row", alignItems: "center", flexWrap: "wrap", gap: spacing.xs,
+  },
+  // The block's step count, shown at the right of the wide scope header (moved out of the top bar).
+  scopeStepCount: { fontSize: 13, color: colors.textSecondary, flexShrink: 0, marginLeft: spacing.sm },
+  // Wide bottom action bar — editor tools left, Exit + Save right (mirrors the narrow footer).
+  wideFooterBar: {
+    flexDirection: "row", alignItems: "center", gap: spacing.sm,
+    width: "100%", maxWidth: 1200, alignSelf: "center",
+    paddingHorizontal: spacing.lg, paddingTop: 10, paddingBottom: 12,
+    borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.border,
+    backgroundColor: colors.background,
   },
 
   bottomBar: {
