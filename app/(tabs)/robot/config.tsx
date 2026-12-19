@@ -26,6 +26,7 @@ import { EstopConfigSection } from "@/src/components/ui/safety/EstopConfigSectio
 import { robotClient } from "@/src/services/RobotConnectService";
 import {
   Activity,
+  Cpu,
   Gauge,
   Home,
   MoveHorizontal,
@@ -39,6 +40,7 @@ import { useEffect, useState } from "react";
 import {
   Modal,
   StyleSheet,
+  Pressable,
   Switch,
   Text,
   View,
@@ -46,6 +48,8 @@ import {
 
 type RobotConfig = {
   robotType: string;
+  /** Motor driver board (older controllers omit it = STB4100). Used from the next controller start. */
+  motionDriver?: "STB4100" | "SerialStepper";
   // ASTRO homing
   homingSpeed: number;
   j1HomeOffsetDeg: number;
@@ -241,6 +245,16 @@ export default function ConfigureRobot() {
     catch { setConfig(c => c ? { ...c, motionProfile: prev } : c); }
   }
 
+  // The controller saves the choice now but only switches boards when it next starts.
+  const [driverChanged, setDriverChanged] = useState(false);
+  async function setMotionDriver(next: "STB4100" | "SerialStepper") {
+    if (!config || (config.motionDriver ?? "STB4100") === next) return;
+    const prev = config.motionDriver;
+    setConfig({ ...config, motionDriver: next });
+    try { await robotClient.setRobotConfig({ motionDriver: next }); setDriverChanged(true); }
+    catch { setConfig(c => c ? { ...c, motionDriver: prev } : c); }
+  }
+
   async function toggleJointLimits() {
     if (!config) return;
     const next = !config.jointLimitsEnabled;
@@ -319,6 +333,29 @@ export default function ConfigureRobot() {
 
   const motionSection = (
     <>
+        {/* ── Driver Board ── */}
+        <SectionHeader
+          title="Driver Board"
+          icon={Cpu}
+          right={<InfoTip text="The board that drives the motors. STB4100 is the USB motion controller. Serial board is an Arduino-class board (an Anet 3D printer board, or an Uno with a CNC Shield) running the StepStreamDriver firmware from SimpleArduino — the controller finds it on its own over USB. The controller switches boards when it next starts." />}
+        />
+        <Card>
+          <View style={styles.profileBlock}>
+            <SegmentedControl
+              options={[{ label: "STB4100", value: "STB4100" }, { label: "Serial board", value: "SerialStepper" }]}
+              value={config?.motionDriver ?? "STB4100"}
+              onChange={v => setMotionDriver(v as "STB4100" | "SerialStepper")}
+            />
+            <Text style={styles.profileHint}>
+              {driverChanged
+                ? "Saved. Restart the controller to switch boards."
+                : (config?.motionDriver ?? "STB4100") === "SerialStepper"
+                  ? "Anet board or Uno + CNC Shield over USB serial."
+                  : "STB4100 USB motion controller."}
+            </Text>
+          </View>
+        </Card>
+
         {/* ── Motor Directions ── */}
         <SectionHeader
           title="Motor Directions"
@@ -823,6 +860,8 @@ export default function ConfigureRobot() {
           onRequestClose={() => setConfirmReset(null)}
         >
           <View style={styles.modalOverlay}>
+            {/* Tap outside the card to cancel. */}
+            <Pressable style={StyleSheet.absoluteFill} onPress={() => setConfirmReset(null)} accessibilityLabel="Cancel" />
             <View style={styles.modalCard}>
               <Text style={styles.modalTitle}>
                 {confirmReset === "all" ? "Reset all settings?" : "Reset motor setup?"}
@@ -860,6 +899,8 @@ export default function ConfigureRobot() {
           onRequestClose={() => setEditing(null)}
         >
           <View style={styles.modalOverlay}>
+            {/* Tap outside the card to cancel the edit. */}
+            <Pressable style={StyleSheet.absoluteFill} onPress={() => setEditing(null)} accessibilityLabel="Cancel" />
             <View style={styles.modalCard}>
               <Text style={styles.modalTitle}>{editing?.label}</Text>
 

@@ -10,7 +10,7 @@
 // Matrices are row-major 4×4 number[16] (m[r*4+c]) like robot.py's tuples; the viewer transposes
 // into three.js's column-major Matrix4 with `Matrix4.set(...)` (which takes row-major arguments).
 
-import type { CellAdjust, CellDef, CellPose, CellTool, RobotAdjustable, RobotDef, RobotJoint, Vec3 } from "./cellTypes";
+import type { CellAdjust, CellDef, CellPose, CellTool, CellTransform, RobotAdjustable, RobotDef, RobotJoint, Vec3 } from "./cellTypes";
 
 export type Mat4 = number[];
 
@@ -82,6 +82,11 @@ export function eulerPose(x = 0, y = 0, z = 0, rx = 0, ry = 0, rz = 0): Mat4 {
 
 export function poseOf(p: CellPose): Mat4 {
   return eulerPose(num(p.x), num(p.y), num(p.z), num(p.rx), num(p.ry), num(p.rz));
+}
+
+/** A tool/fixture placement (cellTypes CellTransform) → Mat4; absent / all-zero = identity. */
+export function transformMatrix(t: CellTransform | null | undefined): Mat4 {
+  return t ? eulerPose(num(t.x), num(t.y), num(t.z), num(t.rx), num(t.ry), num(t.rz)) : IDENTITY;
 }
 
 /** The TCP the controller reports (x, y, z, rz — a 4-axis arm only yaws), or null without one. */
@@ -188,7 +193,7 @@ export function adjustBox(min: Vec3, max: Vec3, tag: CellAdjust | undefined, del
  * controllerTool; a package with one tool and no ids always shows it.
  */
 export function pickTool(cell: CellDef | null | undefined, activeToolId: string | null | undefined): CellTool | null {
-  const tools = cell?.tools ?? [];
+  const tools = (cell?.tools ?? []).filter(t => t.enabled !== false); // the scene editor can hide a tool
   if (!tools.length) return null;
   if (activeToolId) {
     const hit = tools.find(t => t.controllerTool && t.controllerTool === activeToolId);

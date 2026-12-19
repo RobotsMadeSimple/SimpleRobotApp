@@ -16,3 +16,8 @@ export async function writeStationUri(_uri: string): Promise<void> {
 export function cancelNfc(): void {
   /* nothing to cancel on web */
 }
+
+/** No NFC on web, so nothing to guard against (the phone provider engine calls this). */
+export function setNfcGuard(_on: boolean): void {
+  /* no NFC on web */
+}

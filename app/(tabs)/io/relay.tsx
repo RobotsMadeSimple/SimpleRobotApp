@@ -20,7 +20,7 @@ import {
   StatusPill,
 } from "@/src/components/ui/kit";
 
-export default function RelayPage() {
+export default function RelayPage({ embedded }: { embedded?: boolean } = {}) {
   const relay     = useRelayIO();
   const connected = relay?.connected ?? false;
   const relays    = relay?.relays ?? [false, false, false, false];
@@ -41,10 +41,12 @@ export default function RelayPage() {
 
   return (
     <View style={{ flex: 1, backgroundColor: colors.background }}>
-      <PageHeader
-        title="USB Relay Board"
-        subtitle={`DCTTECH 4CH · HID${serial ? ` · ${serial}` : ""}`}
-      />
+      {!embedded && (
+        <PageHeader
+          title="USB Relay Board"
+          subtitle={`DCTTECH 4CH · HID${serial ? ` · ${serial}` : ""}`}
+        />
+      )}
       <Screen>
         <DeviceStatusBar
           connected={connected}

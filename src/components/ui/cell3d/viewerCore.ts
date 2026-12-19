@@ -22,26 +22,33 @@ import {
   CylinderGeometry,
   DirectionalLight,
   EdgesGeometry,
+  Euler,
   Float32BufferAttribute,
   Group,
   HemisphereLight,
   Line,
   LineBasicMaterial,
+  LineDashedMaterial,
   LineSegments,
   Material,
   Matrix4,
   Mesh,
   MeshBasicMaterial,
   MeshStandardMaterial,
+  MOUSE,
   Object3D,
   PerspectiveCamera,
+  Quaternion,
+  Raycaster,
   Scene,
   SphereGeometry,
   SRGBColorSpace,
+  Vector2,
   Vector3,
   WebGLRenderer,
 } from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
+import { TransformControls } from "three/examples/jsm/controls/TransformControls.js";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 
 import type {
@@ -49,7 +56,9 @@ import type {
   Cell3DController,
   Cell3DConveyor,
   Cell3DMountOptions,
+  Cell3DObjectSel,
   Cell3DOptions,
+  Cell3DPiece,
   Cell3DPreview,
   Cell3DSet,
   Cell3DTarget,
@@ -58,7 +67,7 @@ import type {
   Cell3DTool,
   Cell3DViewName,
 } from "./bridge";
-import type { CellDef, CellMeshRef, CellMoving, CellPose, CellShape, CellTool, RGB, RobotDef, Vec3 } from "./cellTypes";
+import type { CellDef, CellFixture, CellMeshRef, CellMoving, CellPose, CellShape, CellTool, RGB, RobotDef, Vec3 } from "./cellTypes";
 import {
   adjustBox,
   adjustDeltas,
@@ -74,6 +83,7 @@ import {
   rotation,
   tcpFromStatus,
   toolOffsetMatrix,
+  transformMatrix,
   translation,
 } from "./kinematics";
 
@@ -101,7 +111,7 @@ const PALETTES: Record<Cell3DTheme, Palette> = {
   },
 };
 
-const TOGGLE_LABELS: Record<Cell3DToggle, string> = { points: "Points", locals: "Locals", sets: "Arrays", trail: "Trail" };
+const TOGGLE_LABELS: Record<Cell3DToggle, string> = { points: "Points", locals: "Locals", sets: "Arrays", trail: "Trail", ground: "Ground" };
 const DEFAULT_TOGGLES: Cell3DToggle[] = ["points", "locals", "trail"];
 const MAX_SET_POSITIONS = 2500;
 
@@ -141,6 +151,8 @@ const CSS = `
 .c3d-note{font-size:11px;color:var(--c3d-text2);padding:0 4px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100%;text-shadow:0 0 6px var(--c3d-bg);}
 .c3d-seg{display:inline-flex;background:var(--c3d-chip);border:1px solid var(--c3d-border);border-radius:10px;padding:2px;gap:2px;overflow-x:auto;max-width:100%;scrollbar-width:none;}
 .c3d-seg::-webkit-scrollbar{display:none;}
+.c3d-bl>.c3d-seg{min-width:0;}
+.c3d-bl>.c3d-proj{flex-shrink:0;}
 .c3d-btn{appearance:none;border:0;background:transparent;color:var(--c3d-text2);font-family:inherit;font-weight:600;font-size:12px;height:32px;min-width:44px;padding:0 10px;border-radius:8px;cursor:pointer;white-space:nowrap;}
 .c3d-btn:hover{color:var(--c3d-text);}
 .c3d-btn.on{background:var(--c3d-accent-soft);color:var(--c3d-accent);}
@@ -157,6 +169,7 @@ const CSS = `
 .c3d-compact .c3d-tog{height:28px;padding:0 9px;font-size:11px;}
 .c3d-compact .c3d-btn{height:28px;min-width:38px;padding:0 7px;font-size:11px;}
 .c3d-compact .c3d-note{display:none;}
+.c3d-compact .c3d-proj .c3d-btn:first-child{display:none;}
 `;
 
 // ── helpers ──────────────────────────────────────────────────────────────────
@@ -186,7 +199,10 @@ function niceStep(span: number): number {
 
 type LinkGroup = { group: Group; ghost: Group | null };
 type LoadedMesh = { scene: Group; hasMaterials: boolean };
-type MovingState = { def: CellMoving; obj: Group; p: number; target: number };
+// `obj` is either a Group we built (standalone meshes/shapes) or a node found inside the parent
+// model's GLB (node-addressed). For a node, `rest` is its authored local matrix and the drive is
+// applied as `delta · rest` so the motion rides on top of where the GLB placed it.
+type MovingState = { def: CellMoving; obj: Object3D; rest?: Matrix4; p: number; target: number };
 
 export function createCellViewer(host: HTMLElement, init: Cell3DMountOptions = {}): Cell3DController {
   if (!document.getElementById(STYLE_ID)) {
@@ -199,7 +215,7 @@ export function createCellViewer(host: HTMLElement, init: Cell3DMountOptions = {
   const emit = init.onEvent ?? (() => {});
 
   let theme: Cell3DTheme = init.theme ?? "light";
-  let options: Required<Cell3DOptions> = { trail: false, points: false, pointIds: null, locals: false, sets: true, controls: "full", toggles: DEFAULT_TOGGLES, fit: "robot", ...stripUndef(init.options) };
+  let options: Required<Cell3DOptions> = { trail: false, points: false, pointIds: null, pointLabels: false, locals: false, sets: false, controls: "full", toggles: DEFAULT_TOGGLES, fit: "robot", ortho: true, ground: true, ...stripUndef(init.options) };
   let view: Cell3DViewName = init.view ?? "iso";
   let destroyed = false;
 
@@ -228,9 +244,68 @@ export function createCellViewer(host: HTMLElement, init: Cell3DMountOptions = {
   controls.enableDamping = true;
   controls.dampingFactor = 0.12;
   controls.screenSpacePanning = true;
+  // Wheel / pinch zoom heads toward the point under the mouse (or fingers), not the view's centre.
+  controls.zoomToCursor = true;
+  // Middle mouse button pans (like the right button) rather than dollying —
+  // zoom stays on the scroll wheel. Requested so a middle-drag moves the view.
+  controls.mouseButtons = { LEFT: MOUSE.ROTATE, MIDDLE: MOUSE.PAN, RIGHT: MOUSE.PAN };
   controls.target.set(0, -150, 250);
   controls.minDistance = 40;
   controls.maxDistance = 12000;
+
+  // ── Orthographic mode ─────────────────────────────────────────────────────────
+  // One camera, two projections. Rather than swapping in a second camera (OrbitControls, the
+  // gizmo, picking and framing all hold this one), orthographic mode gives this camera an
+  // orthographic projection and the OrthographicCamera fields three.js reads (left/right/top/
+  // bottom + the isOrthographicCamera flag), so the controls, raycaster, gizmo and shaders all
+  // switch to their orthographic behaviour. Its extent matches what the perspective view shows at
+  // the orbit target's distance, so toggling keeps the framing; zoom then scales it (camera.zoom).
+  const camO = camera as unknown as { isPerspectiveCamera: boolean; isOrthographicCamera: boolean; left: number; right: number; top: number; bottom: number };
+  const perspectiveUpdate = PerspectiveCamera.prototype.updateProjectionMatrix;
+  camera.updateProjectionMatrix = function () {
+    if (!options.ortho) { perspectiveUpdate.call(camera); return; }
+    const d = Math.max(1, camera.position.distanceTo(controls.target));
+    const halfH = d * Math.tan((camera.fov * Math.PI) / 360);
+    const halfW = halfH * camera.aspect;
+    camO.left = -halfW; camO.right = halfW; camO.top = halfH; camO.bottom = -halfH;
+    const z = camera.zoom || 1;
+    // Depth both sides of the camera: zooming in ortho never moves it, so nothing should clip.
+    camera.projectionMatrix.makeOrthographic(-halfW / z, halfW / z, halfH / z, -halfH / z, -camera.far, camera.far, camera.coordinateSystem);
+    camera.projectionMatrixInverse.copy(camera.projectionMatrix).invert();
+  };
+  /** Drop any leftover orbit / pan / zoom momentum (damping keeps a released drag gliding). A preset
+   *  view or a focus must land exactly — not be set and then nudged by the tail of the last drag. */
+  function stopMomentum() {
+    const c = controls as unknown as { _sphericalDelta: { set(r: number, p: number, t: number): void }; _panOffset: Vector3; _scale: number; _performCursorZoom: boolean };
+    c._sphericalDelta?.set(0, 0, 0);
+    c._panOffset?.set(0, 0, 0);
+    c._scale = 1;
+    c._performCursorZoom = false;
+  }
+  function applyProjection() {
+    // Back to the perspective's own framing: fold any ortho zoom into the distance first.
+    if (!options.ortho && camera.zoom !== 1) {
+      const off = camera.position.clone().sub(controls.target).divideScalar(camera.zoom);
+      camera.position.copy(controls.target).add(off);
+      camera.zoom = 1;
+    }
+    camO.isOrthographicCamera = !!options.ortho;
+    camO.isPerspectiveCamera = !options.ortho;
+    camera.updateProjectionMatrix();
+    controls.update();
+  }
+
+  // While panning (middle- or right-drag — both mapped to PAN above), show the 4-direction
+  // "move" cursor on desktop so the drag reads as a pan. Reset on release. (No effect on touch.)
+  {
+    const dom = renderer.domElement;
+    let panning = false;
+    const setPan = (on: boolean) => { panning = on; dom.style.cursor = on ? "move" : ""; };
+    dom.addEventListener("pointerdown", (e) => { if (e.button === 1 || e.button === 2) setPan(true); });
+    const end = () => { if (panning) setPan(false); };
+    window.addEventListener("pointerup", end);
+    window.addEventListener("pointercancel", end);
+  }
 
   // Soft, shadowless light: sky/ground fill plus a key and a rim.
   const hemi = new HemisphereLight(0xffffff, 0x8a8f98, 1.6);
@@ -246,10 +321,11 @@ export function createCellViewer(host: HTMLElement, init: Cell3DMountOptions = {
 
   const world = new Group();          // robot + tool + fixtures (what "fit" frames)
   const fixtures = new Group();
+  const pieces = new Group();         // game pieces on the board (checkers), absolute base-frame
   const robotRoot = new Group();
   const ghostRoot = new Group();
   const overlays = new Group();       // grid, trail, points, locals, triads
-  world.add(robotRoot, fixtures);
+  world.add(robotRoot, fixtures, pieces);
   scene.add(world, ghostRoot, overlays);
 
   // ── overlay DOM ────────────────────────────────────────────────────────────
@@ -271,14 +347,41 @@ export function createCellViewer(host: HTMLElement, init: Cell3DMountOptions = {
     b.addEventListener("click", () => { setView(v.key, true); notifyOptions(); });
     viewBtns[v.key] = b;
   }
+  // Perspective / orthographic, beside the views: orthographic shows true parallels and sizes,
+  // which makes lining things up (especially in Front / Side / Top) easier.
+  const projSeg = el("div", "c3d-seg c3d-proj", bl);
+  const projBtns: Record<"persp" | "ortho", HTMLButtonElement> = {
+    persp: el("button", "c3d-btn", projSeg),
+    ortho: el("button", "c3d-btn", projSeg),
+  };
+  projBtns.persp.textContent = "Persp"; projBtns.persp.title = "Perspective view";
+  projBtns.ortho.textContent = "Ortho"; projBtns.ortho.title = "Orthographic view: no perspective, for lining things up";
+  for (const k of ["persp", "ortho"] as const) {
+    projBtns[k].type = "button";
+    projBtns[k].addEventListener("click", () => {
+      // Picking the mode that's already on keeps it. On small viewers only the Ortho button is shown,
+      // so there it works as an on/off toggle instead.
+      const alone = root.classList.contains("c3d-compact");
+      const on = k === "ortho" ? (alone ? !options.ortho : true) : false;
+      if (!!options.ortho === on) return;
+      options = { ...options, ortho: on };
+      applyProjection();
+      // On a preset view, re-frame for the new projection (each fits the scene differently).
+      if (!userMoved && view !== "follow") fitView(view);
+      syncOverlayControls();
+      notifyOptions();
+      request();
+    });
+  }
   const togBtns: Partial<Record<Cell3DToggle, HTMLButtonElement>> = {};
-  for (const k of ["points", "locals", "sets", "trail"] as const) {
+  for (const k of ["points", "locals", "sets", "trail", "ground"] as const) {
     const b = el("button", "c3d-tog", tr);
     b.type = "button";
     b.textContent = TOGGLE_LABELS[k];
     b.addEventListener("click", () => {
       options = { ...options, [k]: !options[k] };
       if (k === "trail" && !options.trail) clearTrail();
+      syncGround();
       syncOverlayControls();
       rebuildMarkers();
       notifyOptions();
@@ -294,9 +397,11 @@ export function createCellViewer(host: HTMLElement, init: Cell3DMountOptions = {
     tr.style.display = options.controls === "full" ? "flex" : "none";
     bl.style.display = options.controls === "none" ? "none" : "flex";
     for (const v of VIEWS) viewBtns[v.key]!.classList.toggle("on", v.key === view);
+    projBtns.persp.classList.toggle("on", !options.ortho);
+    projBtns.ortho.classList.toggle("on", !!options.ortho);
     const shown = Array.isArray(options.toggles) ? options.toggles : DEFAULT_TOGGLES;
     togBtns.points!.textContent = pointsChipLabel();
-    for (const k of ["trail", "points", "locals", "sets"] as const) {
+    for (const k of ["trail", "points", "locals", "sets", "ground"] as const) {
       togBtns[k]!.classList.toggle("on", !!options[k]);
       togBtns[k]!.style.display = shown.includes(k) ? "" : "none";
     }
@@ -333,8 +438,15 @@ export function createCellViewer(host: HTMLElement, init: Cell3DMountOptions = {
   /** The flange link's world pose at the drawn pose (for the tool preview). */
   let flangeWorld: Mat4 | null = null;
   let toolShown: CellTool | null | undefined = undefined;
+  // The tool model migrated onto the controller Tool arrives on appTool.model; cache the synthetic
+  // CellTool built from it (keyed by appTool identity) so updateTool() — called every status tick —
+  // keeps a stable reference and doesn't rebuild the tool each frame.
+  let toolModelSynth: CellTool | null = null;
+  let toolModelSynthFrom: Cell3DTool = null;
   let toolGroup: Group | null = null;
-  let moving: MovingState[] = [];
+  let moving: MovingState[] = [];      // the active tool's animated parts
+  let fixMoving: MovingState[] = [];   // animated parts belonging to fixtures
+  const _deltaM4 = new Matrix4();      // scratch for node-addressed drive composition
   let meshErrors = 0;
   let cellNote = "";
   let fitted = false;
@@ -405,6 +517,13 @@ export function createCellViewer(host: HTMLElement, init: Cell3DMountOptions = {
     grid.position.z = groundZ - 0.2;
     overlays.add(grid);
     scaleEl.textContent = `Grid ${minor} mm`;
+    syncGround();
+  }
+  /** Show / hide the ground plane (the grid, its base axes and the "Grid N mm" scale). */
+  function syncGround() {
+    const on = options.ground !== false;
+    if (grid) grid.visible = on;
+    scaleEl.style.display = on ? "" : "none";
   }
 
   function hexRgb(h: string): [number, number, number] {
@@ -448,8 +567,11 @@ export function createCellViewer(host: HTMLElement, init: Cell3DMountOptions = {
   }
 
   function loadMesh(path: string): Promise<LoadedMesh | null> {
-    if (!baseUrl) return Promise.resolve(null);
-    const url = baseUrl.replace(/\/?$/, "/") + path.split("/").map(encodeURIComponent).join("/");
+    // A tool's model carries absolute mesh urls (/tool-assets/<id>/…) so it loads independently of
+    // the active cell; everything else resolves against the cell base url.
+    const absolute = /^https?:\/\//i.test(path);
+    if (!absolute && !baseUrl) return Promise.resolve(null);
+    const url = absolute ? path : baseUrl!.replace(/\/?$/, "/") + path.split("/").map(encodeURIComponent).join("/");
     let p = meshCache.get(url);
     if (!p) {
       p = loader.loadAsync(url)
@@ -461,7 +583,7 @@ export function createCellViewer(host: HTMLElement, init: Cell3DMountOptions = {
   }
 
   /** Add a package mesh to `parent` (async). Raw mm / Z-up: used as is, no glTF unit conversion. */
-  function addMesh(ref: CellMeshRef, parent: Group, fallback: Color | null, deltas: ReturnType<typeof adjustDeltas>, ghostParent: Group | null) {
+  function addMesh(ref: CellMeshRef, parent: Group, fallback: Color | null, deltas: ReturnType<typeof adjustDeltas>, ghostParent: Group | null, onAdded?: (obj: Object3D, meshPath: string) => void) {
     loadMesh(ref.mesh).then(src => {
       if (destroyed) return;
       if (!src) { meshErrors++; updateTitle(); return; }
@@ -496,6 +618,7 @@ export function createCellViewer(host: HTMLElement, init: Cell3DMountOptions = {
         g.traverse(o => { if ((o as Mesh).isMesh) (o as Mesh).material = ghostMat; });
         ghostParent.add(g);
       }
+      onAdded?.(obj, ref.mesh);
       if (!fitted) fitView(view === "follow" ? "iso" : view);
       request();
     });
@@ -534,20 +657,276 @@ export function createCellViewer(host: HTMLElement, init: Cell3DMountOptions = {
 
   function buildFixtures() {
     clearGroup(fixtures);
+    fixMoving = [];
+    selectGroups = [];
     const deltas = adjustDeltas(null, undefined);
-    for (const f of cell?.fixtures ?? []) {
+    // Props (fixtures) and parts draw the same way — both are placed meshes/shapes in the base frame.
+    const items: { kind: "fixture" | "part"; f: CellFixture }[] = [
+      ...(cell?.fixtures ?? []).map(f => ({ kind: "fixture" as const, f })),
+      ...(cell?.parts ?? []).map(f => ({ kind: "part" as const, f })),
+    ];
+    for (const { kind, f } of items) {
+      if (f.enabled === false) continue; // hidden by the scene editor
       const g = new Group();
+      // Tag the group so a pointer raycast can report which prop / part was hit (hover + select).
+      g.userData.cell = { kind, id: f.id };
       const col = rgb(undefined, [150, 155, 162]);
+      const movingDefs = f.moving ?? [];
       for (const s of f.shapes ?? []) { const m = shapeMesh(s, col, deltas, false); if (m) g.add(m.mesh); }
-      for (const ref of f.meshes ?? []) addMesh(ref, g, col, deltas, null);
+      for (const ref of f.meshes ?? []) addMesh(ref, g, col, deltas, null, (obj, meshPath) => resolveMovingNodes(obj, movingDefs, fixMoving, meshPath));
+      for (const mv of movingDefs) if (!mv.node) addStandaloneMoving(mv, g, fixMoving, deltas, col);
+      if (f.transform) { g.matrixAutoUpdate = false; toM4(transformMatrix(f.transform), g.matrix); g.matrixWorldNeedsUpdate = true; }
       fixtures.add(g);
+      selectGroups.push(g);
     }
+    refreshSelectionOutline();
+  }
+
+  // ── prop / part hover + select ────────────────────────────────────────────────
+  // A pointer raycast against the fixtures group picks the prop/part under the cursor: hover draws a
+  // dashed box outline, a tap draws a solid one and emits `selectObject` so the editor toolbar can
+  // highlight that entry. The app can also drive the selection the other way (selectObject command).
+  let selectGroups: Group[] = [];
+  let selectedSel: Cell3DObjectSel | null = null;
+  let hoverSel: Cell3DObjectSel | null = null;
+  const raycaster = new Raycaster();
+  const ndc = new Vector2();
+  const selBox = new Box3();
+  // depthTest off so the selection / hover box always shows, even behind the arm or other props.
+  const selectOutline = new LineSegments(new BufferGeometry(), new LineBasicMaterial({ color: 0x2563eb, depthTest: false, transparent: true }));
+  const hoverOutline = new LineSegments(new BufferGeometry(), new LineDashedMaterial({ color: 0x3b82f6, dashSize: 10, gapSize: 7, depthTest: false, transparent: true }));
+  selectOutline.visible = hoverOutline.visible = false;
+  selectOutline.renderOrder = hoverOutline.renderOrder = 999;
+  selectOutline.frustumCulled = hoverOutline.frustumCulled = false;
+  overlays.add(selectOutline, hoverOutline);
+
+  const sameSel = (a: Cell3DObjectSel | null, b: Cell3DObjectSel | null) =>
+    (!a && !b) || !!(a && b && a.kind === b.kind && a.id === b.id);
+  const groupFor = (sel: Cell3DObjectSel | null): Group | null =>
+    sel ? selectGroups.find(g => (g.userData.cell as Cell3DObjectSel | undefined)?.kind === sel.kind
+      && (g.userData.cell as Cell3DObjectSel | undefined)?.id === sel.id) ?? null : null;
+
+  function boxOutline(ls: LineSegments, group: Group | null, dashed: boolean) {
+    if (!group) { ls.visible = false; return; }
+    group.updateWorldMatrix(true, true);
+    selBox.setFromObject(group);
+    if (selBox.isEmpty()) { ls.visible = false; return; }
+    const { min, max } = selBox;
+    const c = [[min.x,min.y,min.z],[max.x,min.y,min.z],[max.x,max.y,min.z],[min.x,max.y,min.z],[min.x,min.y,max.z],[max.x,min.y,max.z],[max.x,max.y,max.z],[min.x,max.y,max.z]];
+    const E = [[0,1],[1,2],[2,3],[3,0],[4,5],[5,6],[6,7],[7,4],[0,4],[1,5],[2,6],[3,7]];
+    const pos = new Float32Array(E.length * 2 * 3);
+    let i = 0;
+    for (const [a,b] of E) { const p = c[a], q = c[b]; pos[i++]=p[0];pos[i++]=p[1];pos[i++]=p[2];pos[i++]=q[0];pos[i++]=q[1];pos[i++]=q[2]; }
+    ls.geometry.dispose();
+    const geo = new BufferGeometry();
+    geo.setAttribute("position", new BufferAttribute(pos, 3));
+    ls.geometry = geo;
+    if (dashed) ls.computeLineDistances();
+    ls.visible = true;
+  }
+
+  function refreshSelectionOutline() {
+    boxOutline(selectOutline, groupFor(selectedSel), false);
+    const hv = hoverSel && !sameSel(hoverSel, selectedSel) ? hoverSel : null;
+    boxOutline(hoverOutline, groupFor(hv), true);
+    updateGizmo(); // re-attach the gizmo to the (possibly rebuilt) selected group
+    request();
+  }
+
+  function pickObjectAt(clientX: number, clientY: number): Cell3DObjectSel | null {
+    const r = renderer.domElement.getBoundingClientRect();
+    if (!r.width || !r.height) return null;
+    ndc.set(((clientX - r.left) / r.width) * 2 - 1, -((clientY - r.top) / r.height) * 2 + 1);
+    raycaster.setFromCamera(ndc, camera);
+    for (const h of raycaster.intersectObject(fixtures, true)) {
+      let o: Object3D | null = h.object;
+      while (o && o !== fixtures) {
+        const c = o.userData.cell as Cell3DObjectSel | undefined;
+        if (c) return { kind: c.kind, id: c.id };
+        o = o.parent;
+      }
+    }
+    return null;
+  }
+
+  function setSelected(sel: Cell3DObjectSel | null, emitEvent: boolean) {
+    const changed = !sameSel(sel, selectedSel);
+    selectedSel = sel;
+    // The gizmo detaches automatically when nothing is selected (updateGizmo → groupFor(null) = null);
+    // the app owns gizmoMode via the `gizmo` command.
+    refreshSelectionOutline(); // also (re)attaches the gizmo
+    if (emitEvent && changed) emit({ type: "selectObject", target: sel });
+  }
+
+  // ── move / rotate gizmo (TransformControls) on the selected part ───────────────
+  let gizmoMode: "translate" | "rotate" | "none" = "none";
+  // Frame the handles align to: "world" (base axes), "local" (the part's own axes) or
+  // "robot" (the live TCP/flange orientation). TransformControls only knows world/local, so for
+  // "robot" we drive the handles through a proxy oriented to the flange and map its motion back
+  // onto the real part below.
+  let gizmoSpace: "world" | "local" | "robot" = "world";
+  const gizmo = new TransformControls(camera, renderer.domElement);
+  gizmo.setSize(0.82);
+  gizmo.setSpace("world");
+  const gizmoHelper: Object3D = typeof (gizmo as unknown as { getHelper?: () => Object3D }).getHelper === "function"
+    ? (gizmo as unknown as { getHelper: () => Object3D }).getHelper()
+    : (gizmo as unknown as Object3D);
+  scene.add(gizmoHelper);
+
+  // Proxy the "robot" frame rides on; the gizmo attaches to it (in local space = flange axes) and
+  // we transfer its motion to the real part each frame. It never renders anything itself.
+  const gizmoProxy = new Object3D();
+  gizmoProxy.matrixAutoUpdate = true;
+  scene.add(gizmoProxy);
+  let usingProxy = false;
+  // Snapshots captured at drag start so each objectChange maps the proxy's delta onto the part.
+  let dragGroup: Object3D | null = null;
+  const proxyStartPos = new Vector3();
+  const proxyStartQuat = new Quaternion();
+  const groupStartWorldPos = new Vector3();
+  const groupStartWorldQuat = new Quaternion();
+  const groupStartLocalPos = new Vector3();
+  const parentWorldInv = new Matrix4();
+  const parentWorldQuatInv = new Quaternion();
+  const _gp = new Vector3(); const _gq = new Quaternion(); const _gv = new Vector3();
+
+  function flangeWorldQuat(out: Quaternion): Quaternion {
+    const flange = links[flangeName]?.group;
+    if (flange) { flange.updateMatrixWorld(); flange.matrixWorld.decompose(_gv, out, new Vector3()); }
+    else out.identity();
+    return out;
+  }
+
+  // Map the proxy's current transform onto the real part, relative to the drag-start snapshots.
+  function applyProxyToGroup() {
+    const g = dragGroup;
+    if (!g) return;
+    if (gizmoMode === "rotate") {
+      // Rotation about the part's own origin: position fixed, orientation follows the proxy delta.
+      const deltaQ = _gq.copy(gizmoProxy.quaternion).multiply(proxyStartQuat.clone().invert());
+      const targetWorldQ = deltaQ.multiply(groupStartWorldQuat);
+      g.quaternion.copy(parentWorldQuatInv.clone().multiply(targetWorldQ));
+      g.position.copy(groupStartLocalPos);
+    } else {
+      // Translation: shift the part by the proxy's world-space displacement.
+      const worldDelta = _gp.copy(gizmoProxy.position).sub(proxyStartPos);
+      const targetWorld = worldDelta.add(groupStartWorldPos);
+      g.position.copy(targetWorld.applyMatrix4(parentWorldInv));
+      g.quaternion.copy(groupStartWorldQuat).premultiply(parentWorldQuatInv);
+    }
+    g.updateMatrixWorld();
+  }
+
+  gizmo.addEventListener("dragging-changed", (e) => {
+    const dragging = !!e.value;
+    controls.enabled = !dragging;          // don't orbit while dragging a handle
+    if (dragging) {
+      dragGroup = groupFor(selectedSel);
+      if (usingProxy && dragGroup) {
+        dragGroup.updateMatrixWorld();
+        dragGroup.matrixWorld.decompose(groupStartWorldPos, groupStartWorldQuat, _gv);
+        groupStartLocalPos.copy(dragGroup.position);
+        proxyStartPos.copy(gizmoProxy.position);
+        proxyStartQuat.copy(gizmoProxy.quaternion);
+        const parent = dragGroup.parent;
+        if (parent) {
+          parent.updateMatrixWorld();
+          parentWorldInv.copy(parent.matrixWorld).invert();
+          parent.matrixWorld.decompose(_gv, _gq, new Vector3());
+          parentWorldQuatInv.copy(_gq).invert();
+        } else { parentWorldInv.identity(); parentWorldQuatInv.identity(); }
+      }
+    } else {
+      commitGizmoTransform();               // commit on release
+    }
+  });
+  gizmo.addEventListener("objectChange", () => {
+    if (usingProxy && gizmo.dragging) applyProxyToGroup();
+    refreshSelectionOutline();
+    request();
+  });
+
+  function updateGizmo() {
+    if (gizmo.dragging) { request(); return; }  // never re-attach / re-seat mid-drag
+    const g = gizmoMode !== "none" ? groupFor(selectedSel) : null;
+    if (g) {
+      if (g.matrixAutoUpdate === false) { g.matrix.decompose(g.position, g.quaternion, g.scale); g.matrixAutoUpdate = true; }
+      gizmo.setMode(gizmoMode === "rotate" ? "rotate" : "translate");
+      if (gizmoSpace === "robot") {
+        // Seat the proxy at the part's world position, oriented to the live flange frame; drive it.
+        g.updateMatrixWorld();
+        g.matrixWorld.decompose(_gp, _gq, _gv);
+        gizmoProxy.position.copy(_gp);
+        gizmoProxy.quaternion.copy(flangeWorldQuat(_gq));
+        gizmoProxy.scale.set(1, 1, 1);
+        gizmoProxy.updateMatrixWorld();
+        gizmo.setSpace("local");
+        gizmo.attach(gizmoProxy);
+        usingProxy = true;
+      } else {
+        gizmo.setSpace(gizmoSpace === "local" ? "local" : "world");
+        gizmo.attach(g);
+        usingProxy = false;
+      }
+    } else {
+      gizmo.detach();
+      usingProxy = false;
+    }
+    request();
+  }
+
+  function commitGizmoTransform() {
+    const g = groupFor(selectedSel);
+    if (!g || !selectedSel) return;
+    const e = new Euler().setFromQuaternion(g.quaternion, "ZYX");
+    const r1 = (v: number) => Math.round(v * 10) / 10;
+    const deg = (v: number) => (v * 180) / Math.PI;
+    emit({ type: "transformObject", target: selectedSel, transform: {
+      x: r1(g.position.x), y: r1(g.position.y), z: r1(g.position.z),
+      rx: r1(deg(e.x)), ry: r1(deg(e.y)), rz: r1(deg(e.z)),
+    } });
+  }
+
+  /** Game pieces on the board (checkers): one disc per piece at its absolute base-frame point. */
+  let pieceDefs: Cell3DPiece[] = [];
+  function setPieces(list: Cell3DPiece[]) {
+    pieceDefs = Array.isArray(list) ? list : [];
+    clearGroup(pieces);
+    for (const pc of pieceDefs) {
+      const r = pc.radius ?? 10.5, h = pc.height ?? 3.9;
+      const mat = material(rgb(pc.color));
+      const disc = (zc: number) => {
+        const geo = new CylinderGeometry(r, r, h, 28, 1);
+        geo.rotateX(Math.PI / 2);        // three's cylinders run along Y; ours stand on Z
+        const m = new Mesh(geo, mat);
+        m.position.set(pc.x, pc.y, zc);
+        m.add(new LineSegments(new EdgesGeometry(geo, 30), edgeMat));
+        pieces.add(m);
+      };
+      disc(pc.z + h / 2);
+      if (pc.king) disc(pc.z + h * 1.5);  // a second disc crowns a king
+    }
+    request();
   }
 
   /** Show the tool model for the active tool (§3.2) on the flange link. */
   function updateTool() {
     const activeId = (typeof status.activeToolId === "string" && status.activeToolId) || appTool?.id || null;
-    const want = pickTool(cell, activeId);
+    let want = pickTool(cell, activeId);
+    // Prefer the model defined on the controller Tool itself (the migrated location); fall back to a
+    // model the cell package still defines (back-compat during/after the migration).
+    // A tool preview carrying its own model (the tool editor) wins: show the tool being edited.
+    const src: Cell3DTool | null = preview?.kind === "tool" && preview.model
+      ? { id: preview.id ?? null, name: preview.name ?? "tool", x: preview.x, y: preview.y, z: preview.z, model: preview.model }
+      : appTool;
+    const srcKey: unknown = preview?.kind === "tool" && preview.model ? preview : appTool;
+    if (src?.model) {
+      if (srcKey !== toolModelSynthFrom) {
+        toolModelSynthFrom = srcKey as Cell3DTool;
+        toolModelSynth = { id: src.id ?? "tool", controllerTool: src.id ?? undefined, name: src.name, ...src.model } as CellTool;
+      }
+      want = toolModelSynth;
+    }
     if (want === toolShown) return;
     toolShown = want;
     if (toolGroup) { toolGroup.parent?.remove(toolGroup); disposeTree(toolGroup); toolGroup = null; }
@@ -557,36 +936,111 @@ export function createCellViewer(host: HTMLElement, init: Cell3DMountOptions = {
     toolGroup = new Group();
     const deltas = adjustDeltas(null, undefined);
     const col = rgb(undefined, [70, 72, 78]);
+    const movingDefs = want.moving ?? [];
     for (const s of want.shapes ?? []) { const m = shapeMesh(s, col, deltas, false); if (m) toolGroup.add(m.mesh); }
-    for (const ref of want.meshes ?? []) addMesh(ref, toolGroup, col, deltas, null);
-    for (const mv of want.moving ?? []) {
-      const obj = new Group();
-      obj.matrixAutoUpdate = false;
-      for (const s of mv.shapes ?? []) { const m = shapeMesh(s, col, deltas, false); if (m) obj.add(m.mesh); }
-      for (const ref of mv.meshes ?? []) addMesh(ref, obj, col, deltas, null);
-      toolGroup.add(obj);
-      const t = drivenTarget(mv);
-      const st: MovingState = { def: mv, obj, p: t, target: t };
-      setMovingMatrix(st);
-      moving.push(st);
-    }
+    for (const ref of want.meshes ?? []) addMesh(ref, toolGroup, col, deltas, null, (obj, meshPath) => resolveMovingNodes(obj, movingDefs, moving, meshPath));
+    for (const mv of movingDefs) if (!mv.node) addStandaloneMoving(mv, toolGroup, moving, deltas, col);
+    // §3.2: the tool mounts on the flange in the base frame at the zero pose; the moving parts, as
+    // children, inherit it (their slide/rotate axes are carried from the model frame into the base).
+    if (want.transform) { toolGroup.matrixAutoUpdate = false; toM4(transformMatrix(want.transform), toolGroup.matrix); toolGroup.matrixWorldNeedsUpdate = true; }
     flange.group.add(toolGroup);
     request();
   }
 
-  /** 0 = actuated / home (status[field] == on), 1 = open. */
-  function drivenTarget(mv: CellMoving): number {
-    if (!mv.drive?.field) return 0;
-    const v = status[mv.drive.field];
-    const on = mv.drive.on ?? 1;
+  /** Read a status field, resolving one level of dotted path (e.g. "auxAxes.AUX_STEPPER_001:2"). */
+  function statusVal(field: string): unknown {
+    if (field in status) return status[field];
+    const dot = field.indexOf(".");
+    if (dot > 0) {
+      const obj = status[field.slice(0, dot)];
+      if (obj && typeof obj === "object") return (obj as Record<string, unknown>)[field.slice(dot + 1)];
+    }
+    return undefined;
+  }
+
+  /** Whether the field currently equals the condition's `on` value (default 1). */
+  function fieldOn(cond: { field: string; on?: number | boolean }): boolean {
+    const v = statusVal(cond.field);
+    const on = cond.on ?? 1;
     const val = typeof v === "boolean" ? (v ? 1 : 0) : Number(v);
     const onV = typeof on === "boolean" ? (on ? 1 : 0) : Number(on);
-    return val === onV ? 0 : 1;
+    return val === onV;
+  }
+
+  /** 0..1 — proportional (min/max, for a position-driven mechanism) or binary (on). */
+  function drivenTarget(mv: CellMoving): number {
+    const d = mv.drive;
+    if (!d?.field) return 0;
+    if (d.min != null && d.max != null && d.max !== d.min) {
+      const v = Number(statusVal(d.field));
+      return isFinite(v) ? Math.max(0, Math.min(1, (v - d.min) / (d.max - d.min))) : 0;
+    }
+    return fieldOn(d) ? 0 : 1;
+  }
+
+  function applyVisible(st: MovingState) {
+    const v = st.def.visible;
+    if (!v?.field) return;
+    if (v.min != null || v.max != null) {
+      const val = Number(statusVal(v.field));
+      st.obj.visible = isFinite(val) && (v.min == null || val >= v.min) && (v.max == null || val <= v.max);
+    } else {
+      st.obj.visible = fieldOn(v);
+    }
+  }
+
+  /** A standalone moving part (its own meshes/shapes), built into `parent` and registered in `list`. */
+  function addStandaloneMoving(mv: CellMoving, parent: Group, list: MovingState[], deltas: ReturnType<typeof adjustDeltas>, col: Color) {
+    const obj = new Group();
+    obj.matrixAutoUpdate = false;
+    for (const s of mv.shapes ?? []) { const m = shapeMesh(s, col, deltas, false); if (m) obj.add(m.mesh); }
+    for (const ref of mv.meshes ?? []) addMesh(ref, obj, col, deltas, null);
+    parent.add(obj);
+    const t = drivenTarget(mv);
+    const st: MovingState = { def: mv, obj, p: t, target: t };
+    setMovingMatrix(st);
+    applyVisible(st);
+    list.push(st);
+  }
+
+  /** Bind node-addressed moving parts (`mv.node`) to nodes inside a just-loaded GLB (`meshPath`). */
+  function resolveMovingNodes(obj: Object3D, defs: CellMoving[], list: MovingState[], meshPath: string) {
+    for (const mv of defs) {
+      if (!mv.node) continue;
+      if (mv.mesh && mv.mesh !== meshPath) continue;
+      if (list.some(st => st.def === mv)) continue; // already bound (another GLB, or a rebuild race)
+      const node = obj.getObjectByName(mv.node);
+      if (!node) continue;
+      node.matrixAutoUpdate = false;
+      node.updateMatrix(); // bake the GLB's authored pos/quat/scale into node.matrix
+      const t = drivenTarget(mv);
+      const st: MovingState = { def: mv, obj: node, rest: node.matrix.clone(), p: t, target: t };
+      setMovingMatrix(st);
+      applyVisible(st);
+      list.push(st);
+    }
+    request();
+  }
+
+  /** Advance each part toward its target for one frame; returns whether any is still moving. */
+  function stepMoving(list: MovingState[], dt: number): boolean {
+    let again = false;
+    for (const st of list) {
+      if (st.p === st.target) continue;
+      const mv = st.def;
+      const travel = mv.slide ? Math.abs(mv.slide.travel) : mv.rotate ? Math.abs(mv.rotate.degrees) : 1;
+      const rate = mv.speed && travel > 0 ? mv.speed / travel : Infinity; // fraction per second
+      const step = rate === Infinity ? 1 : rate * (dt || 0.016);
+      st.p = st.p < st.target ? Math.min(st.target, st.p + step) : Math.max(st.target, st.p - step);
+      setMovingMatrix(st);
+      if (st.p !== st.target) again = true;
+    }
+    return again;
   }
 
   function setMovingMatrix(st: MovingState) {
     const mv = st.def;
-    let m: Mat4;
+    let m: Mat4 | null = null;
     if (mv.slide) {
       const d = mv.slide.direction;
       const n = Math.hypot(d[0], d[1], d[2]) || 1;
@@ -595,8 +1049,16 @@ export function createCellViewer(host: HTMLElement, init: Cell3DMountOptions = {
     } else if (mv.rotate) {
       const o = mv.rotate.origin ?? [0, 0, 0];
       m = mul(mul(translation(o), rotation(mv.rotate.axis, mv.rotate.degrees * st.p)), translation([-o[0], -o[1], -o[2]]));
-    } else return;
-    toM4(m, st.obj.matrix);
+    } else if (!st.rest) {
+      return; // nothing to move and no rest pose to restore
+    }
+    if (st.rest) {
+      // Node-addressed: ride the drive delta on top of the node's authored rest transform.
+      if (m) st.obj.matrix.multiplyMatrices(toM4(m, _deltaM4), st.rest);
+      else st.obj.matrix.copy(st.rest);
+    } else {
+      toM4(m!, st.obj.matrix);
+    }
     st.obj.matrixWorldNeedsUpdate = true;
   }
 
@@ -867,7 +1329,8 @@ export function createCellViewer(host: HTMLElement, init: Cell3DMountOptions = {
         const at = new Vector3(pt.x, pt.y, pt.z);
         dot(at, hi ? hiMat : mat, hi ? 6.5 : 4, hi);
         if (pt.id) pickables.push({ target: { kind: "point", id: pt.id }, at });
-        addLabel(pt.name, at, "", hi);
+        // Point name label — a highlighted point always labels; otherwise honour pointLabels.
+        if (hi || options.pointLabels !== false) addLabel(pt.name, at, "", hi);
       }
     }
     if (preview?.kind === "point") {
@@ -1010,7 +1473,29 @@ export function createCellViewer(host: HTMLElement, init: Cell3DMountOptions = {
       const dd = Math.hypot(px - sx, py - sy);
       if (dd < bestD) { bestD = dd; best = k.target; }
     }
+    // A marker tap (point/local/cell) wins and clears any object selection; otherwise a tap on a
+    // prop/part selects it, and a tap on empty space deselects.
+    if (!best) {
+      const obj = pickObjectAt(e.clientX, e.clientY);
+      setSelected(obj, true);
+      if (obj) return; // selected a prop/part — don't also fire a null marker pick
+    } else {
+      setSelected(null, true);
+    }
     emit({ type: "pick", target: best });
+  });
+
+  // Hover (mouse only, while not pressing): dashed outline on the prop/part under the cursor.
+  renderer.domElement.addEventListener("pointermove", e => {
+    if (down || e.pointerType !== "mouse") return;
+    const hit = pickObjectAt(e.clientX, e.clientY);
+    if (sameSel(hit, hoverSel)) return;
+    hoverSel = hit;
+    refreshSelectionOutline();
+    emit({ type: "hoverObject", target: hit });
+  });
+  renderer.domElement.addEventListener("pointerleave", () => {
+    if (hoverSel) { hoverSel = null; refreshSelectionOutline(); emit({ type: "hoverObject", target: null }); }
   });
 
   // ── posing ─────────────────────────────────────────────────────────────────
@@ -1087,7 +1572,8 @@ export function createCellViewer(host: HTMLElement, init: Cell3DMountOptions = {
     }
     lastStatusAt = now;
     updateTool();
-    for (const st of moving) st.target = drivenTarget(st.def);
+    for (const st of moving) { st.target = drivenTarget(st.def); applyVisible(st); }
+    for (const st of fixMoving) { st.target = drivenTarget(st.def); applyVisible(st); }
     request();
   }
 
@@ -1145,27 +1631,78 @@ export function createCellViewer(host: HTMLElement, init: Cell3DMountOptions = {
     const usable = Math.max(0.5, (h - reserve) / h);
     const tanV = Math.tan((camera.fov * Math.PI) / 360) * usable;
     const tanH = Math.tan((camera.fov * Math.PI) / 360) * Math.max(0.3, camera.aspect) * 0.94;
-    let dist = 150;
-    const p = new Vector3();
-    for (let i = 0; i < 8; i++) {
-      p.set(i & 1 ? b.max.x : b.min.x, i & 2 ? b.max.y : b.min.y, i & 4 ? b.max.z : b.min.z).sub(c);
-      const z = p.dot(dir);
-      dist = Math.max(dist, z + Math.abs(p.dot(right)) / tanH, z + Math.abs(p.dot(up)) / tanV);
+    // Centre on the content's outline as seen from this direction (not the middle of its 3D box,
+    // which sits off-centre on screen once the box is tilted), then fit it.
+    const corners: Vector3[] = [];
+    for (let i = 0; i < 8; i++) corners.push(new Vector3(i & 1 ? b.max.x : b.min.x, i & 2 ? b.max.y : b.min.y, i & 4 ? b.max.z : b.min.z));
+    let minR = Infinity, maxR = -Infinity, minU = Infinity, maxU = -Infinity;
+    for (const q of corners) {
+      const r = q.clone().sub(c);
+      minR = Math.min(minR, r.dot(right)); maxR = Math.max(maxR, r.dot(right));
+      minU = Math.min(minU, r.dot(up));    maxU = Math.max(maxU, r.dot(up));
     }
-    dist *= 1.02;
+    c.addScaledVector(right, (minR + maxR) / 2).addScaledVector(up, (minU + maxU) / 2);
+    let dist = 150;
+    if (options.ortho) {
+      // Orthographic: depth doesn't shrink anything, so fit the flat outline exactly.
+      dist = Math.max(dist, ((maxU - minU) / 2) / tanV, ((maxR - minR) / 2) / tanH);
+    } else {
+      const p = new Vector3();
+      for (const q of corners) {
+        p.copy(q).sub(c);
+        const z = p.dot(dir);
+        dist = Math.max(dist, z + Math.abs(p.dot(right)) / tanH, z + Math.abs(p.dot(up)) / tanV);
+      }
+    }
+    dist *= 1.04;
+    stopMomentum();
     controls.target.copy(c);
     camera.position.copy(c).addScaledVector(dir, dist);
     camera.near = Math.max(1, dist / 200);
     camera.far = dist * 40;
+    camera.zoom = 1;
     camera.updateProjectionMatrix();
     controls.update();
     fitted = true;
+  }
+
+  // Frame the camera on one prop / part, keeping the current view direction — used when a part is
+  // added so the user lands on it instead of the whole scene reframing. If the object isn't in the
+  // scene yet (its cell update hasn't arrived), remember it and focus once setCell rebuilds it.
+  let pendingFocus: Cell3DObjectSel | null = null;
+  function focusObject(sel: Cell3DObjectSel | null) {
+    if (!sel) { pendingFocus = null; return; }
+    const g = groupFor(sel);
+    if (!g) { pendingFocus = sel; return; }
+    pendingFocus = null;
+    g.updateMatrixWorld(true);
+    const box = new Box3().setFromObject(g);
+    if (box.isEmpty()) return;
+    const c = box.getCenter(new Vector3());
+    const size = box.getSize(new Vector3()).length() || 80;
+    // Keep the current camera direction; move it to frame the object with comfortable margin.
+    const dir = camera.position.clone().sub(controls.target);
+    if (dir.lengthSq() < 1e-6) dir.set(900, -1100, 850);
+    dir.normalize();
+    const tanV = Math.tan((camera.fov * Math.PI) / 360);
+    const dist = Math.max(250, (size * 1.1) / Math.max(0.2, tanV));
+    stopMomentum();
+    controls.target.copy(c);
+    camera.position.copy(c).addScaledVector(dir, dist);
+    camera.near = Math.max(1, dist / 200);
+    camera.far = dist * 40;
+    camera.zoom = 1;
+    camera.updateProjectionMatrix();
+    userMoved = true; // a deliberate framing — later scene edits must not snap it back to a preset
+    controls.update();
+    request();
   }
 
   function setView(v: Cell3DViewName, user = false) {
     view = v;
     userMoved = false;
     if (v === "follow") {
+      stopMomentum();
       haveFollow = false;
       if (tcpTriad.visible) {
         const off = camera.position.clone().sub(controls.target);
@@ -1214,16 +1751,8 @@ export function createCellViewer(host: HTMLElement, init: Cell3DMountOptions = {
       if (a < 1) again = true;
     }
 
-    for (const st of moving) {
-      if (st.p === st.target) continue;
-      const mv = st.def;
-      const travel = mv.slide ? Math.abs(mv.slide.travel) : mv.rotate ? Math.abs(mv.rotate.degrees) : 1;
-      const rate = mv.speed && travel > 0 ? mv.speed / travel : Infinity; // fraction per second
-      const step = rate === Infinity ? 1 : rate * (dt || 0.016);
-      st.p = st.p < st.target ? Math.min(st.target, st.p + step) : Math.max(st.target, st.p - step);
-      setMovingMatrix(st);
-      if (st.p !== st.target) again = true;
-    }
+    if (stepMoving(moving, dt)) again = true;
+    if (stepMoving(fixMoving, dt)) again = true;
 
     if (view === "follow" && tcpTriad.visible) {
       if (!haveFollow) { lastFollow.copy(tcpWorld); haveFollow = true; }
@@ -1240,11 +1769,77 @@ export function createCellViewer(host: HTMLElement, init: Cell3DMountOptions = {
     // Point markers keep a constant on-screen size (≈ 4 px radius) at any zoom.
     if (pointMeshes.length) {
       const perPx = (2 * Math.tan((camera.fov * Math.PI) / 360)) / Math.max(1, h);
-      for (const { mesh, px } of pointMeshes) mesh.scale.setScalar(Math.max(0.05, camera.position.distanceTo(mesh.position) * perPx * px));
+      // Orthographic: a pixel is the same size in the world at every depth.
+      const orthoPx = options.ortho ? (camO.top - camO.bottom) / (camera.zoom || 1) / Math.max(1, h) : 0;
+      for (const { mesh, px } of pointMeshes) mesh.scale.setScalar(Math.max(0.05, options.ortho ? orthoPx * px : camera.position.distanceTo(mesh.position) * perPx * px));
     }
     renderer.render(scene, camera);
     if (labelEls.length) placeLabels(w, h, w < 420 || h < 260);
     if (again) request();
+  }
+
+  // Grab the current view as a PNG data URL. The renderer has no preserveDrawingBuffer, so we must
+  // render and read the canvas in the same synchronous turn (before the browser composites/clears).
+  function captureView(token?: string, subject: "view" | "tool" = "view") {
+    if (subject === "tool") { captureTool(token); return; }
+    try {
+      renderer.render(scene, camera);
+      const dataUrl = renderer.domElement.toDataURL("image/png");
+      if (dataUrl && dataUrl.length > 64) emit({ type: "viewCapture", token, dataUrl });
+      else emit({ type: "error", message: "capture produced an empty image" });
+    } catch (e) {
+      emit({ type: "error", message: `capture failed: ${(e as Error)?.message ?? e}` });
+    }
+  }
+
+  // A close-up of the tool model alone: only the tool's meshes (plus the lights) are drawn, on the
+  // scene background, from a fixed iso direction, with the camera framed to the tool's bounds. Uses
+  // a dedicated camera + render layer so nothing in the live view (robot, props, markers, the user's
+  // camera) is touched; the canvas is resized to a square for the shot and restored after.
+  const CAPTURE_LAYER = 7;
+  function captureTool(token?: string, size = 512) {
+    const tool = toolGroup;
+    if (!tool) { emit({ type: "error", message: "capture: no tool model to capture" }); return; }
+    tool.updateMatrixWorld(true);
+    const box = new Box3().setFromObject(tool);
+    if (box.isEmpty()) { emit({ type: "error", message: "capture: the tool model is empty" }); return; }
+    const center = box.getCenter(new Vector3());
+    const radius = Math.max(1, box.getSize(new Vector3()).length() / 2);
+    const cam = new PerspectiveCamera(30, 1, 0.1, 100000);
+    cam.up.set(0, 0, 1);
+    // The bounding sphere over-frames a boxy part; 0.8 of it fills the square with a small margin.
+    const dist = (radius / Math.sin((cam.fov * Math.PI) / 360)) * 0.8;
+    cam.position.copy(center).addScaledVector(new Vector3(1, -1.25, 0.75).normalize(), dist);
+    cam.near = Math.max(0.1, dist - radius * 2);
+    cam.far = dist + radius * 2;
+    cam.lookAt(center);
+    cam.updateProjectionMatrix();
+    cam.layers.set(CAPTURE_LAYER);
+    const tagged: Object3D[] = [];
+    const tag = (o: Object3D) => { o.layers.enable(CAPTURE_LAYER); tagged.push(o); };
+    tool.traverse(tag);
+    scene.traverse(o => { if ((o as { isLight?: boolean }).isLight) tag(o); });
+    const prev = renderer.getSize(new Vector2());
+    const prevRatio = renderer.getPixelRatio();
+    // White backdrop: the thumbnail sits on a white plate in the app's lists.
+    const prevBg = scene.background;
+    scene.background = new Color(0xffffff);
+    try {
+      renderer.setPixelRatio(1);
+      renderer.setSize(size, size, false);
+      renderer.render(scene, cam);
+      const dataUrl = renderer.domElement.toDataURL("image/png");
+      if (dataUrl && dataUrl.length > 64) emit({ type: "viewCapture", token, dataUrl });
+      else emit({ type: "error", message: "capture produced an empty image" });
+    } catch (e) {
+      emit({ type: "error", message: `capture failed: ${(e as Error)?.message ?? e}` });
+    } finally {
+      scene.background = prevBg;
+      for (const o of tagged) o.layers.disable(CAPTURE_LAYER);
+      renderer.setPixelRatio(prevRatio);
+      renderer.setSize(prev.x, prev.y, false);
+      request();
+    }
   }
 
   // ── sizing ─────────────────────────────────────────────────────────────────
@@ -1312,6 +1907,7 @@ export function createCellViewer(host: HTMLElement, init: Cell3DMountOptions = {
     noteEl.style.display = notes.length ? "block" : "none";
   }
 
+  let lastCellId: string | null = null;
   function setCell(c: CellDef | null, url: string | null, note?: string, message?: string) {
     cell = c;
     robot = c?.robot && Array.isArray(c.robot.links) && Array.isArray(c.robot.joints) ? c.robot : null;
@@ -1320,6 +1916,7 @@ export function createCellViewer(host: HTMLElement, init: Cell3DMountOptions = {
     meshCache.clear(); // a re-uploaded package keeps its URLs but not its meshes
     buildRobot();
     buildFixtures();
+    setPieces(pieceDefs); // keep pieces across a cell refresh (re-sent by the app on change)
     qFrom = {}; qTo = {}; qNow = {};
     if (robot) {
       // Zero pose until the first status, then the live one.
@@ -1335,9 +1932,19 @@ export function createCellViewer(host: HTMLElement, init: Cell3DMountOptions = {
     msgEl.style.display = robot || (c?.fixtures?.length ?? 0) ? "none" : "flex";
     msgEl.textContent = message || "No 3D model for this robot.";
     updateTitle();
-    fitted = false;
-    if (robot || c?.fixtures?.length) fitView(view === "follow" ? "iso" : view);
+    // Only reframe when a genuinely different cell loads. Editing the active cell (adding / moving /
+    // rotating a prop or part re-sends the same cell, same id) must keep the user's camera where it
+    // is — reframing on every edit was the "it shifts the camera view" complaint.
+    const sameCell = c != null && typeof c.id === "string" && c.id !== "" && c.id === lastCellId;
+    lastCellId = c != null && typeof c.id === "string" && c.id !== "" ? c.id : null;
+    if (!sameCell && (robot || c?.fixtures?.length)) {
+      fitted = false;
+      fitView(view === "follow" ? "iso" : view);
+  if (options.ortho) applyProjection();
+    }
     if (view === "follow") setView("follow");
+    // A part queued for focus before its cell update arrived is now built — frame it.
+    if (pendingFocus) focusObject(pendingFocus);
     request();
   }
 
@@ -1353,8 +1960,11 @@ export function createCellViewer(host: HTMLElement, init: Cell3DMountOptions = {
       case "theme": if (cmd.theme !== theme) { theme = cmd.theme === "dark" ? "dark" : "light"; applyTheme(); drawConveyors(); } break;
       case "options": {
         const before = options.trail;
+        const wasOrtho = !!options.ortho;
         options = { ...options, ...stripUndef(cmd.options) };
         if (before && !options.trail) clearTrail();
+        if (wasOrtho !== !!options.ortho) applyProjection();
+        syncGround();
         syncOverlayControls();
         rebuildMarkers();
         break;
@@ -1369,8 +1979,30 @@ export function createCellViewer(host: HTMLElement, init: Cell3DMountOptions = {
         rebuildMarkers();
         break;
       }
-      case "preview": preview = cmd.preview ?? null; rebuildMarkers(); break;
+      case "preview": preview = cmd.preview ?? null; rebuildMarkers(); updateTool(); break;
       case "conveyors": conveyors = Array.isArray(cmd.conveyors) ? cmd.conveyors : []; drawConveyors(); break;
+      case "pieces": setPieces(Array.isArray(cmd.pieces) ? cmd.pieces : []); break;
+      case "selectObject": {
+        const t = cmd.target && typeof cmd.target.id === "string" && cmd.target.id
+          ? { kind: cmd.target.kind === "part" ? "part" as const : "fixture" as const, id: cmd.target.id }
+          : null;
+        setSelected(t, false); // set from the app (toolbar) — don't echo the event back
+        break;
+      }
+      case "gizmo": {
+        if (cmd.mode) gizmoMode = cmd.mode;
+        if (cmd.space) gizmoSpace = cmd.space;  // updateGizmo maps "robot" → flange-framed proxy
+        updateGizmo();
+        break;
+      }
+      case "captureView": captureView(cmd.token, cmd.subject); break;
+      case "focusObject": {
+        const t = cmd.target && typeof cmd.target.id === "string" && cmd.target.id
+          ? { kind: cmd.target.kind === "part" ? "part" as const : "fixture" as const, id: cmd.target.id }
+          : null;
+        focusObject(t);
+        break;
+      }
     }
   }
 

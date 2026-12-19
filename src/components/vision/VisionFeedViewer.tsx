@@ -70,7 +70,9 @@ export const VisionFeedViewer = forwardRef<VisionFeedHandle, {
 
   return (
     <View
-      style={[styles.feedCard, isWide ? (fill ? styles.feedFill : { width: "100%", aspectRatio: aspect, maxHeight: 560 }) : { height: 220 }]}
+      // Same frame-shaped box (capped at 560 high) on every vision page and at every width, so the
+      // preview is the same height on the program's main view, a tool and a layer.
+      style={[styles.feedCard, fill && isWide ? styles.feedFill : { width: "100%", aspectRatio: aspect, maxHeight: 560 }]}
       pointerEvents={pointerEvents}
     >
       <FeedCanvas

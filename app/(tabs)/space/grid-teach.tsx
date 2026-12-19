@@ -3,10 +3,10 @@ import React, { useMemo, useState } from "react";
 import { View } from "react-native";
 
 import { appAlert } from "@/src/components/ui/AppAlert";
-import { colors, PageHeader, Screen } from "@/src/components/ui/kit";
+import { colors, PageHeader } from "@/src/components/ui/kit";
 import { NotConnectedOverlay } from "@/src/components/ui/NotConnectedOverlay";
 import { WizardStepper } from "@/src/components/ui/calibration/WizardStepper";
-import { spaceSets, SpacePreview3D } from "@/src/components/space/space3d";
+import { spaceSets, SpaceEditLayout, SpacePreview3D } from "@/src/components/space/space3d";
 import type { Cell3DPreview, Cell3DSet } from "@/src/components/ui/cell3d/bridge";
 import { cellPosition, CornerKey, fitGrid, GridMethod, methodCorners, Pose, RowSide, sizeProblem } from "@/src/components/ui/grid/gridFit";
 import { GridReviewStep, GridSetupStep, GridTeachCornerStep } from "@/src/components/ui/grid/GridTeachSteps";
@@ -248,17 +248,21 @@ function GridTeachWizard({ existing, initialName }: { existing: Grid | null; ini
         onBack={exit}
         onNavigate={href => leave(() => router.navigate(href as never))}
       />
-      <Screen>
-        <WizardStepper steps={STEPS} current={step} reachable={Math.min(reachable, reviewIndex)} onStep={goto} />
-        {body}
-        {step > 0 && (
+      <SpaceEditLayout
+        form={<>
+          <WizardStepper steps={STEPS} current={step} reachable={Math.min(reachable, reviewIndex)} onStep={goto} />
+          {body}
+        </>}
+        viewer={step > 0 ? (fill => (
           <SpacePreview3D
             preview={preview}
             sets={teachSets}
             hint={preview ? undefined : "Taught corners appear here"}
+            collapsible={!fill}
+            fill={fill}
           />
-        )}
-      </Screen>
+        )) : null}
+      />
     </View>
   );
 }

@@ -4,7 +4,8 @@ import { View } from "react-native";
 import type { Cell3DCommand, Cell3DEvent } from "./bridge";
 import { makeCell3DHtml } from "./cell3dHtml";
 import type { Cell3DViewProps } from "./cell3dViewTypes";
-import { useCell3DExtras, useCell3DFeed, useCell3DPrefs, useCell3DSync } from "./useCell3DFeed";
+import { useCheckersBoard } from "./useCheckersBoard";
+import { useCell3DExtras, useCell3DFeed, useCell3DPieces, useCell3DPrefs, useCell3DSync } from "./useCell3DFeed";
 
 export type { Cell3DViewProps } from "./cell3dViewTypes";
 
@@ -13,11 +14,14 @@ export type { Cell3DViewProps } from "./cell3dViewTypes";
  * only in the inlined bundle. Commands go in as postMessage({ __c3d: 1, cmds }); events come back
  * the same way (checked against this iframe's window).
  */
-export function Cell3DView({ style, theme = "light", options, defaultView = "iso", persistKey, sets, highlight, focusHighlight, preview, onPick }: Cell3DViewProps) {
+/** Stable empty list, so a robot-only view never re-sends pieces. */
+const NO_PIECES: never[] = [];
+
+export function Cell3DView({ style, theme = "light", options, defaultView = "iso", persistKey, sets, highlight, focusHighlight, preview, cellOverride, onPick, selectedObject, onSelectObject, gizmoMode, gizmoSpace, onTransformObject, captureToken, captureSubject, onViewCapture, focusObject }: Cell3DViewProps) {
   const frameRef = useRef<HTMLIFrameElement | null>(null);
   const [ready, setReady] = useState(false);
-  const { prefs, save } = useCell3DPrefs(persistKey, { options: { trail: false, points: false, locals: false, ...options }, view: defaultView });
-  const feed = useCell3DFeed(true);
+  const { prefs, save } = useCell3DPrefs(persistKey, { options: { trail: false, points: false, locals: false, sets: false, ...options }, view: defaultView });
+  const feed = useCell3DFeed(true, cellOverride);
 
   // The page is built once; later changes go through commands.
   // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -33,9 +37,17 @@ export function Cell3DView({ style, theme = "light", options, defaultView = "iso
   // eslint-disable-next-line react-hooks/exhaustive-deps
   const mergedOptions = useMemo(() => ({ ...prefs.options, controls: options?.controls ?? prefs.options.controls, pointIds: options?.pointIds ?? null }), [prefs.options, options?.controls, pointIdsKey]);
   useCell3DSync(feed, send, ready, { theme, options: mergedOptions });
-  useCell3DExtras(send, ready, { sets, highlight, focus: focusHighlight, preview });
+  useCell3DExtras(send, ready, { sets, highlight, focus: focusHighlight, preview, selectObject: selectedObject, gizmo: { mode: gizmoMode ?? "none", space: gizmoSpace ?? "world" }, capture: captureToken, captureSubject, focusObject: focusObject ? { target: focusObject.target, key: String(focusObject.n) } : undefined });
+  const boardPieces = useCheckersBoard(feed);
+  useCell3DPieces(send, ready, cellOverride?.robotOnly ? NO_PIECES : boardPieces);
   const onPickRef = useRef(onPick);
   useEffect(() => { onPickRef.current = onPick; }, [onPick]);
+  const onSelectObjectRef = useRef(onSelectObject);
+  useEffect(() => { onSelectObjectRef.current = onSelectObject; }, [onSelectObject]);
+  const onTransformObjectRef = useRef(onTransformObject);
+  useEffect(() => { onTransformObjectRef.current = onTransformObject; }, [onTransformObject]);
+  const onViewCaptureRef = useRef(onViewCapture);
+  useEffect(() => { onViewCaptureRef.current = onViewCapture; }, [onViewCapture]);
 
   const sentView = useRef(prefs.view);
   useEffect(() => {
@@ -49,8 +61,11 @@ export function Cell3DView({ style, theme = "light", options, defaultView = "iso
       try { ev = typeof e.data === "string" ? JSON.parse(e.data) : e.data; } catch { return; }
       if (!ev || ev.__c3d !== 1) return;
       if (ev.type === "ready") setReady(true);
-      else if (ev.type === "options") { sentView.current = ev.view; save({ options: { trail: ev.options.trail, points: ev.options.points, locals: ev.options.locals, sets: ev.options.sets }, view: ev.view }); }
+      else if (ev.type === "options") { sentView.current = ev.view; save({ options: { trail: ev.options.trail, points: ev.options.points, locals: ev.options.locals, sets: ev.options.sets, ortho: ev.options.ortho, ground: ev.options.ground }, view: ev.view }); }
       else if (ev.type === "pick") onPickRef.current?.(ev.target);
+      else if (ev.type === "selectObject") onSelectObjectRef.current?.(ev.target);
+      else if (ev.type === "transformObject") onTransformObjectRef.current?.(ev.target, ev.transform);
+      else if (ev.type === "viewCapture") onViewCaptureRef.current?.(ev.dataUrl, ev.token);
       else if (ev.type === "error") console.warn("[Cell3DView]", ev.message);
     };
     window.addEventListener("message", onMsg);

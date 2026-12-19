@@ -1,4 +1,5 @@
 import { DeviceStatusBar, IORow } from "@/src/components/ui/io/ioShared";
+import { motionBoardInfo } from "@/src/models/motionBoards";
 import { useRobotStatus } from "@/src/providers/RobotProvider";
 import { robotClient } from "@/src/services/RobotConnectService";
 import { ArrowDownToLine, ArrowUpFromLine } from "lucide-react-native";
@@ -16,32 +17,27 @@ import {
   StatTile,
 } from "@/src/components/ui/kit";
 
-export default function StbPage() {
+export default function StbPage({ embedded }: { embedded?: boolean } = {}) {
   const status = useRobotStatus();
 
-  const inputs = [
-    { label: "Input 1", value: status.input1 },
-    { label: "Input 2", value: status.input2 },
-    { label: "Input 3", value: status.input3 },
-    { label: "Input 4", value: status.input4 },
-  ];
-
-  const outputs = [
-    { label: "Output 1", value: status.output1, idx: 1 },
-    { label: "Output 2", value: status.output2, idx: 2 },
-    { label: "Output 3", value: status.output3, idx: 3 },
-    { label: "Output 4", value: status.output4, idx: 4 },
-  ];
+  // Only the channels this board really has, named as on its silkscreen.
+  const board = motionBoardInfo(status.motionDriver, status.motionBoard);
+  const inputValues  = [status.input1,  status.input2,  status.input3,  status.input4];
+  const outputValues = [status.output1, status.output2, status.output3, status.output4];
+  const inputs  = board.inputs.map(p  => ({ ...p, value: inputValues[p.n - 1] }));
+  const outputs = board.outputs.map(p => ({ ...p, value: outputValues[p.n - 1], idx: p.n }));
 
   const activeInputs  = inputs.filter(i => i.value).length;
   const activeOutputs = outputs.filter(o => o.value).length;
 
   return (
     <View style={{ flex: 1, backgroundColor: colors.background }}>
-      <PageHeader
-        title="STB4100"
-        subtitle="Robot's built-in I/O board · USB HID"
-      />
+      {!embedded && (
+        <PageHeader
+          title={board.name}
+          subtitle={board.about}
+        />
+      )}
       <Screen>
         <DeviceStatusBar connected={status.driverConnected} />
         <View style={styles.statRow}>
@@ -53,10 +49,10 @@ export default function StbPage() {
         <SectionHeader title="Inputs" icon={ArrowDownToLine} />
         <Card padded={false}>
           {inputs.map((inp, i) => (
-            <React.Fragment key={inp.label}>
+            <React.Fragment key={inp.n}>
               <IORow
                 label={inp.label}
-                sublabel={`STB4100 · Input ${i + 1}`}
+                sublabel={`Input ${inp.n} · ${inp.pin}`}
                 type="Input"
                 value={inp.value}
               />
@@ -68,10 +64,10 @@ export default function StbPage() {
         <SectionHeader title="Outputs" icon={ArrowUpFromLine} />
         <Card padded={false}>
           {outputs.map((out, i) => (
-            <React.Fragment key={out.label}>
+            <React.Fragment key={out.n}>
               <IORow
                 label={out.label}
-                sublabel={`STB4100 · Output ${i + 1}`}
+                sublabel={`Output ${out.n} · ${out.pin}`}
                 type="Output"
                 value={out.value}
                 onToggle={() => robotClient.setSTBOutput(out.idx, !out.value)}

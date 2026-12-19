@@ -1,3 +1,4 @@
+import { createContext, useContext } from "react";
 import { StyleSheet, useWindowDimensions } from "react-native";
 
 // Shared responsive layout helpers.
@@ -50,8 +51,24 @@ function isShortSize(width: number, height: number): boolean {
   return height < SHORT_BREAKPOINT && width > height;
 }
 
+/**
+ * Width of the area a subtree is drawn in, when that is narrower than the window — e.g. a device
+ * page embedded in a master-detail's right column. Provide it with <PaneWidthContext.Provider>
+ * (measure the column with onLayout); every layout hook below then sizes to the column, so a page
+ * written for the full screen collapses to its phone layout inside a narrow pane. null = window.
+ */
+export const PaneWidthContext = createContext<number | null>(null);
+
+/** The effective layout width: the enclosing pane's width if one is provided, else the window. */
+export function useLayoutWidth(): number {
+  const { width } = useWindowDimensions();
+  const pane = useContext(PaneWidthContext);
+  return pane ?? width;
+}
+
 export function usePaneLayout(): PaneLayout {
-  const { width, height } = useWindowDimensions();
+  const { height } = useWindowDimensions();
+  const width = useLayoutWidth();
   if (width >= DESKTOP_BREAKPOINT) return "desktop";
   if (width >= SPLIT_BREAKPOINT) return "split";
   // A small phone on its side is still far too short for stacked panes.

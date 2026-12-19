@@ -50,17 +50,9 @@ export default function GridsPage() {
   // The list pane is half the page beside the 3D view: one column then.
   const twoCol = desktop && !show3d;
 
-  // New Grid offers the two setup flows: teach it by jogging to its corners, or enter values by hand.
+  // New Grid goes straight to the grid editor; teaching by jogging is offered there (the Teach button).
   function newGrid() {
-    appAlert(
-      "New Grid",
-      "Teach the grid by jogging to its corners (each corner is saved as a point you can re-teach), or set it up by hand.",
-      [
-        { text: "Teach by jogging", onPress: () => pushOnce("/space/grid-teach") },
-        { text: "Set up manually", onPress: () => pushOnce("/space/grid-edit") },
-        { text: "Cancel", style: "cancel" },
-      ],
-    );
+    pushOnce("/space/grid-edit");
   }
 
   function handleDelete(item: Grid) {

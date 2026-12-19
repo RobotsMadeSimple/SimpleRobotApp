@@ -6,8 +6,7 @@ import { Text, View } from "react-native";
 import { appAlert } from "@/src/components/ui/AppAlert";
 import JogPad from "@/src/components/ui/JogPad";
 import {
-  Button, buttonTextColor, Card, Chip, ChipGroup, colors, FormRow, Input, PageHeader, PositionReadout, RadioRow, Screen,
-} from "@/src/components/ui/kit";
+  Button, buttonTextColor, Card, Chip, ChipGroup, colors, FormRow, Input, PageHeader, PositionReadout, RadioRow, } from "@/src/components/ui/kit";
 import { NotConnectedOverlay } from "@/src/components/ui/NotConnectedOverlay";
 import { usePaneLayout } from "@/src/components/ui/responsive";
 import { cs } from "@/src/components/ui/calibration/calibrationStyles";
@@ -15,7 +14,7 @@ import { Notice } from "@/src/components/ui/calibration/Notice";
 import { Attention, Requirement, StepFooter } from "@/src/components/ui/calibration/StepRequirements";
 import { useJogSpeeds } from "@/src/components/ui/calibration/useJogSpeeds";
 import { WizardStepper } from "@/src/components/ui/calibration/WizardStepper";
-import { spaceSets, SpacePreview3D, UNLIMITED_STACK_PREVIEW } from "@/src/components/space/space3d";
+import { spaceSets, SpaceEditLayout, SpacePreview3D, UNLIMITED_STACK_PREVIEW } from "@/src/components/space/space3d";
 import type { Cell3DPreview, Cell3DSet } from "@/src/components/ui/cell3d/bridge";
 import { RobotStack } from "@/src/models/robotModels";
 import { useGrids, usePoints, useRobotStatus, useStacks, useTools } from "@/src/providers/RobotProvider";
@@ -305,17 +304,21 @@ function StackTeachWizard({ existing, initialName }: { existing: RobotStack | nu
         onBack={exit}
         onNavigate={href => leave(() => router.navigate(href as never))}
       />
-      <Screen>
-        <WizardStepper steps={STEPS} current={step} reachable={reachable} onStep={goto} />
-        {body}
-        {step > 0 && (
+      <SpaceEditLayout
+        form={<>
+          <WizardStepper steps={STEPS} current={step} reachable={reachable} onStep={goto} />
+          {body}
+        </>}
+        viewer={step > 0 ? (fill => (
           <SpacePreview3D
             preview={preview}
             sets={teachSets}
             hint={preview ? (n == null ? `No item limit: first ${UNLIMITED_STACK_PREVIEW} shown` : undefined) : "Taught items appear here"}
+            collapsible={!fill}
+            fill={fill}
           />
-        )}
-      </Screen>
+        )) : null}
+      />
     </View>
   );
 }

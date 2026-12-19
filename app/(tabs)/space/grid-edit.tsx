@@ -9,7 +9,6 @@ import {
   PageHeader,
   radii,
   RadioRow,
-  Screen,
   shadows,
   spacing,
   type,
@@ -22,7 +21,7 @@ import {
   SectionHeading,
   TeachButton,
 } from "@/src/components/space/EditorCard";
-import { gridSet, pointIdsByName, SpacePreview3D, UNLIMITED_GRID_PREVIEW } from "@/src/components/space/space3d";
+import { gridSet, pointIdsByName, SpaceEditLayout, SpacePreview3D, UNLIMITED_GRID_PREVIEW } from "@/src/components/space/space3d";
 import type { Cell3DPreview, Cell3DSet } from "@/src/components/ui/cell3d/bridge";
 import { Grid } from "@/src/models/robotModels";
 import type { Point } from "@/src/models/robotModels";
@@ -320,7 +319,8 @@ export default function GridEditPage() {
         right={<Button label="Save" size="sm" onPress={handleSave} disabled={!canSave} />}
       />
 
-      <Screen>
+      <SpaceEditLayout
+        form={<View style={s.stack}>
         {(() => {
           // The whole grid setup lives in one card: plain field labels and hairline
           // dividers instead of a section header + card per field.
@@ -432,6 +432,7 @@ export default function GridEditPage() {
               left={[identity, size]}
               right={[offsets]}
               stacked={[identity, offsets, size]}
+              vertical
             />
           );
         })()}
@@ -464,10 +465,13 @@ export default function GridEditPage() {
           </Card>
         )}
 
-        {/* The cells this grid steps through, live as the fields change. */}
-        <SpacePreview3D preview={preview} sets={noSets} hint={previewHint} pointIds={gridPointIds} highlight={pick.highlight} onPick={pick.onPick} />
-        <ArrayCellSheet cell={pick.cell} onClose={pick.close} draft={cellDraft} />
-      </Screen>
+        </View>}
+        // The cells this grid steps through, live as the fields change.
+        viewer={fill => (
+          <SpacePreview3D preview={preview} sets={noSets} hint={previewHint} pointIds={gridPointIds} highlight={pick.highlight} onPick={pick.onPick} collapsible={false} fill={fill} />
+        )}
+      />
+      <ArrayCellSheet cell={pick.cell} onClose={pick.close} draft={cellDraft} />
 
       {/* Corner actions: move (line / joint), edit, re-teach. Corners aren't deletable — they define the grid. */}
       <PointActionSheet
@@ -559,6 +563,12 @@ export default function GridEditPage() {
 
 const s = StyleSheet.create({
   page: { flex: 1, backgroundColor: colors.background },
+
+  // Wide: fields column + larger 3D viewer column; narrow: stacked.
+  row:       { flexDirection: "row", gap: spacing.lg, alignItems: "flex-start" },
+  stack:     { gap: spacing.md },
+  fieldsCol: { width: 420, gap: spacing.md },
+  viewerCol: { flex: 1, minWidth: 0 },
 
   pickerWell: {
     minHeight: 40,

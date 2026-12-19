@@ -220,14 +220,16 @@ export default function Alarms() {
       />
       <Screen>
         {desktop ? (
-          <View style={styles.wideRow}>
-            <View style={styles.mainCol}>{lists}</View>
-            <View style={styles.sideCol}>
-              {stats}
-              {helpCard}
-              <CatalogCard catalog={catalog} selected={helpCode} onSelect={setHelpCode} defaultOpen />
+          <>
+            {stats}
+            <View style={styles.wideRow}>
+              <View style={styles.mainCol}>{lists}</View>
+              <View style={styles.sideCol}>
+                {helpCard}
+                <CatalogCard catalog={catalog} selected={helpCode} onSelect={setHelpCode} defaultOpen />
+              </View>
             </View>
-          </View>
+          </>
         ) : (
           <>
             {stats}

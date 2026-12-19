@@ -5,8 +5,10 @@ import { useConnected, useConveyors, useConveyorStatuses, useLocals, usePoints, 
 import { robotClient } from "@/src/services/RobotConnectService";
 
 import { ASTRO_BUILTIN_ROBOT } from "./astroRobot";
-import type { Cell3DCommand, Cell3DConveyor, Cell3DOptions, Cell3DPreview, Cell3DSet, Cell3DTarget, Cell3DTheme, Cell3DTool, Cell3DViewName } from "./bridge";
+import type { Cell3DCommand, Cell3DConveyor, Cell3DObjectSel, Cell3DOptions, Cell3DPiece, Cell3DPreview, Cell3DSet, Cell3DTarget, Cell3DTheme, Cell3DTool, Cell3DViewName } from "./bridge";
+import type { Cell3DOverride } from "./cell3dViewTypes";
 import type { CellDef, CellPose } from "./cellTypes";
+import { isAstroType } from "@/src/models/robotTypes";
 
 /**
  * Everything the 3D viewer draws, gathered from the app's live connection:
@@ -37,7 +39,32 @@ const DROP = new Set(["programs", "backgroundPrograms", "plugins", "ioDevices", 
 type CellState = { cell: CellDef | null; baseUrl: string | null; note: string; message: string };
 const NOT_CONNECTED: CellState = { cell: null, baseUrl: null, note: "", message: "Not connected to a robot." };
 
-export function useCell3DFeed(enabled = true): Cell3DFeed {
+/** A mesh ref whose path isn't already absolute, rewritten to an absolute tool-asset URL. */
+const absMeshRef = (m: any, root: string) =>
+  m && typeof m.mesh === "string" && !/^https?:\/\//.test(m.mesh)
+    ? { ...m, mesh: root + m.mesh.split("/").map(encodeURIComponent).join("/") }
+    : m;
+
+/**
+ * The controller Tool's model (relative mesh paths) → the viewer's tool model with ABSOLUTE mesh
+ * urls under /tool-assets/<id>/, so the model's meshes load regardless of which cell is active.
+ */
+export function absToolModel(model: Record<string, unknown> | null | undefined, base: string | null, toolId: string | null) {
+  if (!model || !base || !toolId) return undefined;
+  const root = `${base}/tool-assets/${encodeURIComponent(toolId)}/`;
+  const m = model as any;
+  const out: NonNullable<NonNullable<Cell3DTool>["model"]> = {
+    ...(Array.isArray(m.meshes) ? { meshes: m.meshes.map((r: any) => absMeshRef(r, root)) } : {}),
+    ...(m.transform ? { transform: m.transform } : {}),
+    ...(Array.isArray(m.shapes) ? { shapes: m.shapes } : {}),
+    ...(Array.isArray(m.moving)
+      ? { moving: m.moving.map((mv: any) => (Array.isArray(mv.meshes) ? { ...mv, meshes: mv.meshes.map((r: any) => absMeshRef(r, root)) } : mv)) }
+      : {}),
+  };
+  return (out.meshes?.length || out.shapes?.length) ? out : undefined;
+}
+
+export function useCell3DFeed(enabled = true, override?: Cell3DOverride): Cell3DFeed {
   const status = useRobotStatus();
   const connected = useConnected();
   const tools = useTools();
@@ -74,8 +101,8 @@ export function useCell3DFeed(enabled = true): Cell3DFeed {
       } catch {
         if (cancelled) return;
         // No /cells on this controller (or it can't be reached over HTTP): the bundled built-in
-        // model, for ASTRO only — other robot types have no model yet.
-        if (robotType && robotType.toUpperCase() !== "ASTRO") {
+        // ASTRO model, for the ASTRO family only — other robot types have no model yet.
+        if (robotType && !isAstroType(robotType)) {
           setCellState({ cell: null, baseUrl: null, note: "", message: "No 3D model for this robot type yet." });
           return;
         }
@@ -112,14 +139,27 @@ export function useCell3DFeed(enabled = true): Cell3DFeed {
   const tool = useMemo<Cell3DTool>(() => {
     const t = (activeToolId && tools.find(x => x.id === activeToolId)) || (activeToolName && tools.find(x => x.name === activeToolName)) || null;
     if (!t) return activeToolId ? { id: activeToolId, name: activeToolName, x: 0, y: 0, z: 0 } : null;
-    return { id: t.id ?? activeToolId ?? null, name: t.name, x: t.x, y: t.y, z: t.z };
-  }, [tools, activeToolId, activeToolName]);
+    const id = t.id ?? activeToolId ?? null;
+    const model = absToolModel(t.model, base, id);
+    return { id, name: t.name, x: t.x, y: t.y, z: t.z, ...(model ? { model } : {}) };
+  }, [tools, activeToolId, activeToolName, base]);
 
   // Ids ride along so the Space tab can highlight / pick an item by its stable id.
   const points = useMemo<CellPose[]>(() => pointsRaw.map(p => ({ id: p.id || undefined, name: p.name, x: p.x, y: p.y, z: p.z, rx: p.rx, ry: p.ry, rz: p.rz })), [pointsRaw]);
   const locals = useMemo<CellPose[]>(() => localsRaw.map(p => ({ id: p.id || undefined, name: p.name, x: p.x, y: p.y, z: p.z, rx: p.rx, ry: p.ry, rz: p.rz })), [localsRaw]);
 
   const shown: CellState = base ? cellState : NOT_CONNECTED;
+
+  // Scene-editor live preview: swap the active cell's tools / fixtures for the editor's unsaved copy
+  // (stable identity across status ticks, so the viewer only redraws the cell when an edit lands).
+  const overrideKey = override ? JSON.stringify(override) : "";
+  const cell = useMemo<CellDef | null>(() => {
+    if (!overrideKey || !shown.cell) return shown.cell;
+    const ov = JSON.parse(overrideKey) as NonNullable<Cell3DOverride>;
+    if (ov.robotOnly) return { ...shown.cell, name: "", fixtures: [], parts: [] };
+    return { ...shown.cell, ...(ov.tools ? { tools: ov.tools } : {}), ...(ov.fixtures ? { fixtures: ov.fixtures } : {}), ...(ov.parts ? { parts: ov.parts } : {}) };
+  }, [shown.cell, overrideKey]);
+
   const conveyors = useMemo<Cell3DConveyor[]>(() => conveyorDefs.map(c => {
     const live = conveyorLive.find(l => l.id === c.id);
     return {
@@ -129,7 +169,7 @@ export function useCell3DFeed(enabled = true): Cell3DFeed {
       parts: (live?.parts ?? []).map(p => ({ id: p.id, x: p.x, tracked: live?.trackedPartId === p.id })),
     };
   }), [conveyorDefs, conveyorLive]);
-  return { ...shown, status: slim, tool, points, locals, conveyors };
+  return { ...shown, cell, status: slim, tool, points, locals, conveyors };
 }
 
 /**
@@ -199,11 +239,13 @@ export function useCell3DSync(
 export function useCell3DExtras(
   send: (cmds: Cell3DCommand[]) => void,
   ready: boolean,
-  extras: { sets?: Cell3DSet[]; highlight?: Cell3DTarget | null; focus?: boolean; preview?: Cell3DPreview | null },
+  extras: { sets?: Cell3DSet[]; highlight?: Cell3DTarget | null; focus?: boolean; preview?: Cell3DPreview | null; selectObject?: Cell3DObjectSel | null; gizmo?: { mode: "translate" | "rotate" | "none"; space: "world" | "local" | "robot" }; capture?: string; captureSubject?: "view" | "tool"; focusObject?: { target: Cell3DObjectSel; key: string } },
 ) {
   const setsKey = extras.sets ? JSON.stringify(extras.sets) : "";
   const hiKey = extras.highlight === undefined ? "" : JSON.stringify(extras.highlight);
   const previewKey = extras.preview === undefined ? "" : JSON.stringify(extras.preview);
+  const selKey = extras.selectObject === undefined ? "" : JSON.stringify(extras.selectObject ?? null);
+  const gizmoKey = extras.gizmo ? JSON.stringify(extras.gizmo) : "";
   const focus = !!extras.focus;
   useEffect(() => {
     if (ready && setsKey) send([{ type: "sets", sets: JSON.parse(setsKey) }]);
@@ -214,12 +256,44 @@ export function useCell3DExtras(
   useEffect(() => {
     if (ready && hiKey) send([{ type: "highlight", target: JSON.parse(hiKey), focus }]);
   }, [ready, hiKey, focus, send]);
+  useEffect(() => {
+    if (ready && selKey) send([{ type: "selectObject", target: JSON.parse(selKey) }]);
+  }, [ready, selKey, send]);
+  useEffect(() => {
+    if (ready && gizmoKey) send([{ type: "gizmo", ...JSON.parse(gizmoKey) }]);
+  }, [ready, gizmoKey, send]);
+  // A non-empty capture token (bumped by the app) asks the viewer for a one-shot PNG snapshot; the
+  // reply arrives as a `viewCapture` event (handled in Cell3DView → onViewCapture).
+  const captureToken = extras.capture ?? "";
+  // Read through a ref so a subject change alone never fires a capture.
+  const captureSubjectRef = useRef(extras.captureSubject);
+  useEffect(() => { captureSubjectRef.current = extras.captureSubject; });
+  useEffect(() => {
+    if (ready && captureToken) send([{ type: "captureView", token: captureToken, subject: captureSubjectRef.current }]);
+  }, [ready, captureToken, send]);
+  // Frame the camera on a specific prop/part when the app requests it (bumped `key` = a fresh ask).
+  const focusKey = extras.focusObject?.key ?? "";
+  const focusTargetJson = extras.focusObject ? JSON.stringify(extras.focusObject.target) : "";
+  useEffect(() => {
+    if (ready && focusKey && focusTargetJson) send([{ type: "focusObject", target: JSON.parse(focusTargetJson) }]);
+  }, [ready, focusKey, focusTargetJson, send]);
+}
+
+/** Sends the board pieces to the viewer on ready (and re-ready) and whenever they change. */
+export function useCell3DPieces(send: (cmds: Cell3DCommand[]) => void, ready: boolean, pieces: Cell3DPiece[]) {
+  const key = JSON.stringify(pieces ?? []);
+  const sendRef = useRef(send);
+  useEffect(() => { sendRef.current = send; }, [send]);
+  useEffect(() => {
+    if (ready) sendRef.current([{ type: "pieces", pieces: JSON.parse(key) as Cell3DPiece[] }]);
+  }, [ready, key]);
 }
 
 export type Cell3DPrefs = { options: Cell3DOptions; view: Cell3DViewName };
 
-/** Bumped when a remembered toggle's meaning or default changes (2: points hidden by default). */
-const PREFS_VERSION = 2;
+/** Bumped when a remembered toggle's meaning or default changes (2: points hidden by default;
+ *  3: arrays — grids/stacks — hidden by default; 4: orthographic by default). */
+const PREFS_VERSION = 4;
 
 /** The viewer's toggles + view, remembered per place (`key`) across visits. */
 export function useCell3DPrefs(key: string | undefined, defaults: Cell3DPrefs) {
@@ -235,7 +309,11 @@ export function useCell3DPrefs(key: string | undefined, defaults: Cell3DPrefs) {
         // Before v2 every viewer drew all points and remembered that: the stored "points" is
         // dropped so the place's new default (usually off, or only the relevant ones) applies.
         const stored = { ...(p.options ?? {}) };
-        if (p.v !== PREFS_VERSION) delete stored.points;
+        if ((p.v ?? 0) < 2) delete stored.points;
+        // Before v3 arrays (grids/stacks) were on by default and remembered that way: drop it too.
+        if ((p.v ?? 0) < 3) delete stored.sets;
+        // Before v4 perspective was the default and any visit remembered it: drop it so ortho applies.
+        if ((p.v ?? 0) < 4) delete stored.ortho;
         delete stored.pointIds;
         setPrefs(d => ({ options: { ...d.options, ...stored }, view: p.view ?? d.view }));
       })

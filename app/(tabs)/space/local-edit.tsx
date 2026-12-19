@@ -2,7 +2,6 @@ import {
   Button,
   colors,
   PageHeader,
-  Screen,
   spacing,
   type,
 } from "@/src/components/ui/kit";
@@ -22,7 +21,7 @@ import {
   offsetToDraft,
   parseOffsetDraft,
 } from "@/src/components/space/OffsetFields";
-import { SpacePreview3D } from "@/src/components/space/space3d";
+import { SpaceEditLayout, SpacePreview3D } from "@/src/components/space/space3d";
 import type { Cell3DPreview } from "@/src/components/ui/cell3d/bridge";
 import { useLocals, useRobotStatus } from "@/src/providers/RobotProvider";
 import { robotClient } from "@/src/services/RobotConnectService";
@@ -181,18 +180,21 @@ export default function LocalEditPage() {
         right={<Button label="Save" size="sm" onPress={handleSave} disabled={!canSave} />}
       />
 
-      <Screen>
-        {/* The whole local setup in one card; split in two halves on desktop. */}
-        <EditorCard left={[identity]} right={[offset]} />
-        {/* The frame being defined, live as the fields change, relative to the robot. */}
-        <SpacePreview3D preview={preview} />
-      </Screen>
+      {/* Wide: fields scroll in a left column, the 3D viewer stays fixed on the right. Narrow: fields,
+          then the viewer below. */}
+      <SpaceEditLayout
+        form={<EditorCard left={[identity]} right={[offset]} vertical />}
+        viewer={fill => <SpacePreview3D preview={preview} collapsible={false} fill={fill} />}
+      />
     </KeyboardAvoidingView>
   );
 }
 
 const s = StyleSheet.create({
   page: { flex: 1, backgroundColor: colors.background },
+  row:         { flexDirection: "row", gap: spacing.lg, alignItems: "flex-start" },
+  fieldsCol:   { width: 420 },
+  viewerCol:   { flex: 1, minWidth: 0 },
   poseText: { ...type.mono, fontSize: 12, color: colors.textFaint },
   hintBlock: { gap: spacing.xs },
   error: { fontSize: 12, color: colors.danger, marginTop: spacing.xs },

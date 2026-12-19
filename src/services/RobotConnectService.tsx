@@ -104,6 +104,8 @@ export class RobotConnectService {
     return this.ws?.readyState === WebSocket.OPEN;
   }
   private statusInterval: any = null;
+  /** The robot `status` belongs to (connectTo resets the status when this changes). */
+  private statusUrl = "";
 
   private pendingAcks = new Map<string, PendingAck>();
 
@@ -124,17 +126,26 @@ export class RobotConnectService {
     // Auto-reconnect to the last connected robot (persisted across page refreshes).
     const persisted = getSelectedRobot();
     if (persisted) {
-      this.url = `ws://${persisted.ipAddress}:${persisted.port}/control`;
+      this.url = this.statusUrl = `ws://${persisted.ipAddress}:${persisted.port}/control`;
       this.reconnect = true;
       this.connect();
     }
   }
 
   connectTo(robot: RobotInfo) {
-    this.url = `ws://${robot.ipAddress}:${robot.port}/control`;
+    const url = `ws://${robot.ipAddress}:${robot.port}/control`;
+    const otherRobot = url !== this.statusUrl;
+    this.url = this.statusUrl = url;
 
     // Disconnect from any existing connections
     this.disconnect();
+
+    // A different robot starts from a clean status: updates are merged into the previous one, so a
+    // field the new controller doesn't send (an older build) would keep the last robot's value.
+    if (otherRobot) {
+      this.status = createDefaultStatus();
+      this.statusListeners.forEach(cb => cb(this.status));
+    }
 
     // Allow the connection to reconnect if it drops
     this.reconnect = true;
@@ -313,6 +324,11 @@ export class RobotConnectService {
           if (!Array.isArray(active)) active = [];
           this.lastActivePrograms = active;
           data.programs = this.mergePrograms(active);
+          // Status is merged into the previous robot's, so a field an older controller doesn't send
+          // would keep the last robot's value (an ASTRO after an ASTRO Mini showed the CNC Shield).
+          // No motionDriver = an STB4100 controller.
+          data.motionDriver ??= "STB4100";
+          data.motionBoard  ??= null;
           // Don't let the raw live block into the status object: it's a fresh array each poll
           // and statusEq compares unknown fields by reference, which would force a re-render
           // every tick and defeat the point of this change.
@@ -818,6 +834,8 @@ export class RobotConnectService {
       rx: t.RX ?? t.rx ?? 0,
       ry: t.RY ?? t.ry ?? 0,
       rz: t.RZ ?? t.rz ?? 0,
+      model: t.model ?? t.Model ?? undefined,
+      thumbnail: t.thumbnail ?? t.Thumbnail ?? undefined,
     }));
 
     this.emitTools();
@@ -1079,6 +1097,10 @@ export class RobotConnectService {
     description?: string;
     x?: number; y?: number; z?: number;
     rx?: number; ry?: number; rz?: number;
+    /** The tool's 3D model (meshes / mount transform / moving). Omit to leave unchanged. */
+    model?: Record<string, unknown> | null;
+    /** The tool's thumbnail image as a data URL. Omit to leave unchanged. */
+    thumbnail?: string | null;
   }) {
     return this.sendCommand("EditTool", { name, ...fields });
   }
@@ -1969,6 +1991,7 @@ export class RobotConnectService {
 
   public setRobotConfig(fields: {
     robotType?: string;
+    motionDriver?: "STB4100" | "SerialStepper";
     homingSpeed?: number;
     j1HomeOffsetDeg?: number;
     verticalHomePosition?: number;

@@ -4,7 +4,7 @@ import { emptyVisionProgram, type VisionProgram } from "@/src/models/visionTools
 import { robotClient } from "@/src/services/RobotConnectService";
 import { useCameras, useConnected } from "@/src/providers/RobotProvider";
 import { router, useFocusEffect } from "expo-router";
-import { Camera, Clock, Layers, LayoutGrid, ScanSearch, SearchCheck } from "lucide-react-native";
+import { Camera, Clock, Layers, ScanSearch, SearchCheck } from "lucide-react-native";
 import { useCallback, useState } from "react";
 import { ActivityIndicator, StyleSheet, Text, View } from "react-native";
 import { appAlert } from "@/src/components/ui/AppAlert";
@@ -66,37 +66,20 @@ export default function VisionListScreen() {
   const toolTotal  = programs.reduce((n, p) => n + p.tools.length, 0);
   const lastSaved       = programs.reduce((ms, p) => Math.max(ms, p.lastUpdatedUnixMs ?? 0), 0);
 
-  const aside = programs.length > 0 ? (
-    <>
-      <SectionHeader title="Summary" icon={LayoutGrid} />
+  const headerStats = programs.length > 0 ? (
+    <View style={s.statRow}>
       <StatTile
         label="Programs"
         value={programs.length}
         icon={ScanSearch}
         tint={[accents.cyan, accents.cyanSoft]}
         hint={filtered.length !== programs.length ? `${filtered.length} shown` : undefined}
+        style={s.statTile}
       />
-      <StatTile label="Tools" value={toolTotal} icon={SearchCheck} />
-      <StatTile label="Image layers" value={layerTotal} icon={Layers} />
-      {lastSaved > 0 && <StatTile label="Last saved" value={relativeTime(lastSaved)} icon={Clock} />}
-      <SectionHeader title="Cameras" icon={Camera} />
-      {cameras.length === 0 ? (
-        <Card><Text style={s.asideNote}>No cameras are reporting yet.</Text></Card>
-      ) : (
-        <Card style={s.asideCard}>
-          {cameras.map(cam => (
-            <View key={cam.id} style={s.asideRow}>
-              <Camera size={14} color={cam.connected ? colors.success : colors.textFaint} />
-              <Text style={s.asideCamName} numberOfLines={1}>{cam.name || cam.id}</Text>
-              <StatusPill
-                label={`${programs.filter(p => p.cameraId === cam.id).length} prog`}
-                tone={cam.connected ? "success" : "neutral"}
-              />
-            </View>
-          ))}
-        </Card>
-      )}
-    </>
+      <StatTile label="Tools" value={toolTotal} icon={SearchCheck} style={s.statTile} />
+      <StatTile label="Image layers" value={layerTotal} icon={Layers} style={s.statTile} />
+      {lastSaved > 0 && <StatTile label="Last saved" value={relativeTime(lastSaved)} icon={Clock} style={s.statTile} />}
+    </View>
   ) : null;
 
   return (
@@ -116,7 +99,7 @@ export default function VisionListScreen() {
       emptyIcon={<ScanSearch size={32} color={colors.textFaint} />}
       emptyTitle="No Vision Programs"
       emptySubtitle="Create a vision program below to get started."
-      aside={aside}
+      headerStats={headerStats}
     >
       <SectionHeader
         title="Vision Programs"
@@ -173,10 +156,8 @@ const s = StyleSheet.create({
   },
   cardBody: { flex: 1, minWidth: 0 },
   nameRow:  { flexDirection: "row", alignItems: "center", gap: spacing.sm, flexWrap: "wrap" },
-  asideCard:    { paddingVertical: spacing.sm, gap: spacing.sm },
-  asideRow:     { flexDirection: "row", alignItems: "center", gap: spacing.sm },
-  asideCamName: { flex: 1, fontSize: 13, color: colors.textSecondary, minWidth: 0 },
-  asideNote:    { fontSize: 13, color: colors.textFaint },
+  statRow:  { flexDirection: "row", flexWrap: "wrap", gap: spacing.md },
+  statTile: { flex: 1, minWidth: 130 },
   cardName: { fontSize: 15, fontWeight: "700", color: colors.text, flexShrink: 1 },
   cardDesc: { fontSize: 12, color: colors.textMuted, marginTop: 2 },
   cardMeta: { fontSize: 11, color: colors.textFaint, marginTop: 4 },

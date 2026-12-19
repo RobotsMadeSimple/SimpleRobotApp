@@ -71,6 +71,7 @@ const NARROW_3D_OPTIONS: Cell3DOptions = { controls: "full", sets: false, toggle
 import {
   LayoutChangeEvent,
   Modal,
+  Platform,
   Pressable,
   ScrollView,
   StyleProp,
@@ -507,6 +508,12 @@ export default function JogScreen() {
   // right and never scrolls. The pad's height budget is the page minus the header, the STOP/Teach
   // row and the column's padding; its width budget is the column (expressed as the equivalent
   // 3-row height, since the pads size from maxHeight).
+  // Wide: the phone layout's column on the left (its pad budget is that column's height minus the
+  // fixed top block and the STOP/Teach footer), the 3D view takes the rest.
+  const wideJogColW = Math.round(Math.min(460, Math.max(360, paneWidth * 0.4)));
+  const [wideColH, setWideColH] = useState(0);
+  const widePadMaxH = wideColH && topH && footH ? Math.max(120, wideColH - topH - footH - spacing.lg * 2) : undefined;
+
   const shortPadColW = Math.round(Math.min(400, Math.max(280, paneWidth * 0.48)));
   const shortPadMaxH = headerH && footH
     ? Math.max(120, Math.min(
@@ -948,24 +955,11 @@ export default function JogScreen() {
   );
 
   // CNC-style DRO — the axis list replaces the old 4-across coordinate strip.
-  // Wide layout only; kept at its established "lg" size.
-  // Rows are tappable: a tap opens the type-a-target dialog (or a notice when
-  // the frame/mode guards block it — see openAxisTarget).
-  const dro = (
-    <PositionReadout axes={coords} size="lg" onAxisPress={openAxisTarget} />
-  );
-
   // Narrow-only replacement for dro: a single-row inline strip (axis tile +
   // value per axis, no targets) so the DRO doesn't push the pinned jog pad
   // below the fold on phone widths.
   const droInline = (
     <PositionReadout axes={coords} inline onAxisPress={openAxisTarget} />
-  );
-
-  const jogPad = (
-    <View style={styles.jogWrapper}>
-      <JogPad jogMode={mode} selectedSpeed={selectedSpeed} speedOverrides={jogSpeeds} padStyle={padStyle} />
-    </View>
   );
 
   // Teach-mode: capture the live BASE-frame pose for the program point and hand it back to the
@@ -1163,18 +1157,10 @@ export default function JogScreen() {
     </View>
   );
 
-  /** Two-column: the 3D view fills the space above the pad in the pad column, always shown. It
-   *  takes whatever height the pad and STOP/Teach leave, down to a minimum; the pad never shrinks. */
-  const cell3dPadTop = (
-    <Card padded={false} style={[styles.cell3dCollapsible, styles.cell3dPadTop]}>
-      {jog3d(styles.cell3dFill, "jog")}
-    </Card>
-  );
-
   /** Narrow: a compact 3D strip above the pad (opt-in from the header, the pad shrinks to fit). */
   const cell3dNarrow = show3d ? (
     <Card padded={false} style={styles.cell3dCollapsible}>
-      {jog3d({ height: Math.round(Math.max(170, Math.min(240, windowHeight * 0.24))) }, "jog-narrow", NARROW_3D_OPTIONS)}
+      {jog3d({ height: Math.round(Math.max(280, Math.min(420, windowHeight * 0.42))) }, "jog-narrow", NARROW_3D_OPTIONS)}
     </Card>
   ) : null;
 
@@ -1191,7 +1177,10 @@ export default function JogScreen() {
           // dismissTo a route could pop past it.
           backTo={teaching ? undefined : "/control"}
           onBack={teaching ? () => { teachHandoff.clear(); if (router.canGoBack()) router.back(); } : undefined}
-          right={!wideLayout || isShort ? (
+          // The 3D view is only offered where it doesn't fight the jog pad: the short (landscape)
+          // layout parks it in a scrolling side column. In narrow (portrait) it would sit on top of
+          // the pad, so it's dropped there entirely (view + toggle). Wide has its own 3D pane.
+          right={isShort ? (
             <Button
               size="sm"
               variant={show3d ? "ghost" : "secondary"}
@@ -1235,59 +1224,50 @@ export default function JogScreen() {
           </View>
         </View>
       ) : wideLayout ? (
-        // Wide: jog config + DRO on the left, the pad with STOP/Teach directly
-        // underneath in the middle, saved points on the right (desktop widths).
-        <View style={styles.wideRow}>
-          <View style={[styles.sideCol, threeColumn && styles.sideColThree]}>
-            <ScrollView
-              style={styles.scroll}
-              contentContainerStyle={styles.sideColContent}
-              showsVerticalScrollIndicator={false}
-              keyboardShouldPersistTaps="handled"
-            >
-              {configCard}
-              {/* Two-column widths have no room for a third pane — the points list rides
-                  along in this column (the 3D view sits above the pad). */}
-              {dro}
-              {twoColumn && pointsCollapsible}
-            </ScrollView>
+        // Wide: the phone (narrow) layout as the left column — config tiles and DRO fixed at the
+        // top, the jog pad pinned above STOP/Teach — and the 3D view (or the saved points) filling
+        // the right column.
+        <View style={[styles.wideRow, { paddingBottom: spacing.lg + insets.bottom }]}>
+          <View style={[styles.wideJogCol, { width: wideJogColW }]} onLayout={e => setWideColH(e.nativeEvent.layout.height)}>
+            <View style={styles.wideJogTop} onLayout={e => setTopH(e.nativeEvent.layout.height)}>
+              {configMobile}
+              {droSection}
+            </View>
+            <View style={styles.narrowPadArea}>
+              <JogPad
+                jogMode={mode}
+                selectedSpeed={selectedSpeed}
+                speedOverrides={jogSpeeds}
+                padStyle={padStyle}
+                maxHeight={widePadMaxH}
+                width={wideJogColW}
+                keyboard
+              />
+            </View>
+            {/* The keyboard hint rides in the measured footer so the pad's budget accounts for it. */}
+            <View onLayout={e => setFootH(e.nativeEvent.layout.height)}>
+              {Platform.OS === "web" && mode !== "Joint" && (
+                <Text style={styles.keyHint}>Keys: W A S D move · Q E rotate · Space up · Shift down</Text>
+              )}
+              {stopTeach(false)}
+            </View>
           </View>
-
-          {twoColumn ? (
-            <View style={[styles.padCol, styles.padColTwo]}>
-              {cell3dPadTop}
-              <View style={styles.padStack}>
-                {jogPad}
-                {stopTeach(true)}
-              </View>
-            </View>
-          ) : (
-            <View style={styles.padCol}>
-              {jogPad}
-              {stopTeach(true)}
-            </View>
-          )}
-
-          {threeColumn && (
-            <View style={[styles.sideCol, styles.sideColThree, styles.pointsCol]}>
-              {sidePanel}
-            </View>
-          )}
+          <View style={styles.wide3dCol}>{sidePanel}</View>
+          {pointsModal}
         </View>
       ) : (
         // Narrow: config/points/DRO scroll; the jog pad is PINNED above the
         // STOP/Teach footer so the jog buttons are always on screen (the DRO
         // was pushing the pad below the fold when everything scrolled).
         <>
-          {/* Fixed top — config, toggle, DRO and points all stay put (no tiny scroll) while
-              jogging; the pad gets the rest of the screen. */}
+          {/* Fixed top — config and the DRO stay put (no tiny scroll) while jogging; the pad gets
+              the rest of the screen. No 3D view here: in portrait it just covers the jog pad. */}
           <View
             style={[styles.narrowTop, wideContent]}
             onLayout={e => setTopH(e.nativeEvent.layout.height)}
           >
             {configMobile}
             {droSection}
-            {cell3dNarrow}
           </View>
           <View style={styles.narrowPadArea}>
             <JogPad
@@ -1716,6 +1696,11 @@ const styles = StyleSheet.create({
     paddingBottom: spacing.lg,
     gap: spacing.xl,
   },
+  // Wide: the narrow layout as a fixed-width column, the 3D view / points filling the rest.
+  wideJogCol: { flexShrink: 0, minHeight: 0 },
+  wideJogTop: { gap: spacing.sm },
+  keyHint: { fontSize: 11, color: colors.textFaint, textAlign: "center", paddingTop: spacing.xs },
+  wide3dCol: { flex: 1, minWidth: 0 },
   sideCol: {
     flex: 1,
     minWidth: 290,
@@ -2060,12 +2045,24 @@ const styles = StyleSheet.create({
   cell3dPadTop: {
     alignSelf: "stretch",
     flex: 1,
-    minHeight: 180,
+    // Low floor so a short (landscape tablet) viewport can shrink the 3D view to keep the pad and
+    // STOP/Teach on screen; on taller viewports it shares the leftover height with the pad area.
+    minHeight: 160,
   },
   // Two-column pad column: the 3D card on top, the pad + STOP/Teach anchored at the bottom.
   padColTwo: {
     justifyContent: "flex-start",
     gap: spacing.lg,
+  },
+  // The pad's slot in the two-column layout: flexes to share leftover height with the 3D view, and
+  // clips rather than overflowing so STOP/Teach beneath it is never pushed off the bottom.
+  twoColPadArea: {
+    flex: 1,
+    minHeight: 0,
+    alignSelf: "stretch",
+    overflow: "hidden",
+    alignItems: "center",
+    justifyContent: "center",
   },
   // Short (landscape phone): scrolling config column + fixed pad column.
   shortRow: {

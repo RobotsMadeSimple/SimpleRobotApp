@@ -16,7 +16,8 @@ import {
 } from "react-native";
 import { appAlert } from "@/src/components/ui/AppAlert";
 import { accents, colors, spacing, radii, shadows, cautionRowStyle, CautionTriangle, InfoTip, PageHeader, StatusPill } from "@/src/components/ui/kit";
-import { usePaneLayout, useWideContent } from "@/src/components/ui/responsive";
+import { useWideContent } from "@/src/components/ui/responsive";
+import { useVisionTwoPane, vpl } from "@/src/components/ui/vision-editor/visionLayout";
 import { DragHandle } from "@/src/components/ui/builder/StepRow";
 import { useDragReorder } from "@/src/components/ui/useDragReorder";
 import { CameraPickerModal } from "@/src/components/ui/vision-editor/CameraPickerModal";
@@ -37,9 +38,9 @@ export default function VisionEditorScreen() {
   const initialProg    = useMemo(() => normalizeVisionProgram(JSON.parse(params.program)), []); // eslint-disable-line react-hooks/exhaustive-deps
   const initialRunning = params.runningIds ? new Set<string>(JSON.parse(params.runningIds)) : new Set<string>();
 
-  const paneLayout = usePaneLayout();
-  const isWide  = paneLayout !== "single";
-  const isSplit = paneLayout === "split";
+  // Same two-pane layout as the tool and layer pages (see visionLayout.ts): measured on the page,
+  // so a wide window with the sidebar nav still stacks when the columns would get too narrow.
+  const { twoPane: isWide, onLayout: onBodyLayout } = useVisionTwoPane();
   const wideContent = useWideContent();
   const [program, setProgram]     = useState<VisionProgram>(initialProg);
   const [name, setName]           = useState(initialProg.name);
@@ -254,6 +255,22 @@ export default function VisionEditorScreen() {
     const l = newLayer(program.layers);
     setProgram(p => ({ ...p, layers: [...p.layers, l] }));
     setPage({ kind: "layer", id: l.id });
+  }
+
+  // A copy reads the same input and gets fresh filter ids; no tool moves onto it.
+  function duplicateLayer(l: ImageLayer) {
+    const copy: ImageLayer = {
+      ...JSON.parse(JSON.stringify(l)),
+      id: newVisionId("l"),
+      name: `${l.name} (copy)`,
+      filters: l.filters.map(f => ({ ...JSON.parse(JSON.stringify(f)), id: newVisionId("f") })),
+    };
+    setProgram(p => {
+      const i = p.layers.findIndex(x => x.id === l.id);
+      const layers = [...p.layers];
+      layers.splice(i + 1, 0, copy);
+      return { ...p, layers };
+    });
   }
 
   function deleteLayer(l: ImageLayer) {
@@ -478,8 +495,8 @@ export default function VisionEditorScreen() {
     </>
   );
 
-  // Wide layout: the feed is the hero — it grows to fill the side pane's height, with the
-  // Run button and (while running) a scrollable result list beneath it, so no space is wasted.
+  // Wide layout: the feed pane on the right, sized exactly like the tool and layer pages' previews
+  // (frame-shaped, capped at 560 high), with the Run button and results under it.
   const wideInfoPane = (
     <>
       <VisionFeedViewer
@@ -488,19 +505,14 @@ export default function VisionEditorScreen() {
         overlay={overlay}
         isWide={isWide}
         aspect={feedAspect}
-        fill
         onMessage={onFeedMessage}
         onTapImagePoint={onFeedTap}
         title={program.name || "Camera"}
         placeholder={program.cameraId ? "Connecting to camera…" : "Select a camera above"}
       />
       <RunVisionButton isRunning={isRunning} transitioning={transitioning} onPress={toggleRunning} />
-      {(resultBlock || waitingNote) && (
-        <ScrollView style={styles.wideResults} contentContainerStyle={styles.wideResultsContent} showsVerticalScrollIndicator={false}>
-          {resultBlock}
-          {waitingNote}
-        </ScrollView>
-      )}
+      {resultBlock}
+      {waitingNote}
     </>
   );
 
@@ -541,6 +553,11 @@ export default function VisionEditorScreen() {
               </View>
               <ChevronRight size={16} color={colors.textFaint} />
             </TouchableOpacity>
+            {isWide && (
+              <TouchableOpacity onPress={() => duplicateLayer(l)} hitSlop={8} style={styles.iconBtn} accessibilityLabel="Duplicate layer">
+                <Copy size={15} color={colors.textMuted} />
+              </TouchableOpacity>
+            )}
             <DeleteIconButton size={15} style={styles.iconBtn} onPress={() => deleteLayer(l)} />
           </View>
           </View>
@@ -663,11 +680,12 @@ export default function VisionEditorScreen() {
             }
           />
 
+          <View style={styles.body} onLayout={onBodyLayout}>
           {isWide ? (
-            <View style={styles.wideRow}>
+            <View style={vpl.row}>
               <ScrollView
-                style={[styles.widePaneRight, isSplit ? styles.paneHalf : styles.editorSidebar]}
-                contentContainerStyle={[styles.content, styles.wideEditorContent]}
+                style={styles.scroll}
+                contentContainerStyle={vpl.editorContent}
                 keyboardShouldPersistTaps="handled"
                 keyboardDismissMode="on-drag"
                 showsVerticalScrollIndicator={false}
@@ -677,9 +695,9 @@ export default function VisionEditorScreen() {
                 {layersSection}
                 {toolsSection}
               </ScrollView>
-              <View style={[styles.widePaneLeft, isSplit ? styles.paneHalf : styles.feedHero]}>
+              <ScrollView style={vpl.feedPane} contentContainerStyle={vpl.feedPaneContent} showsVerticalScrollIndicator={false}>
                 {wideInfoPane}
-              </View>
+              </ScrollView>
             </View>
           ) : (
             <ScrollView
@@ -696,6 +714,7 @@ export default function VisionEditorScreen() {
               {toolsSection}
             </ScrollView>
           )}
+          </View>
         </>
       )}
 
@@ -753,23 +772,7 @@ const styles = StyleSheet.create({
   scroll:  { flex: 1 },
   content: { padding: spacing.lg, gap: spacing.sm },
 
-  wideRow: { flex: 1, flexDirection: "row", width: "100%" },
-  // The feed (hero) pane — a vertical column so the feed can fill its height.
-  widePaneLeft: {
-    borderLeftWidth: StyleSheet.hairlineWidth, borderLeftColor: colors.border,
-    flexDirection: "column", gap: spacing.sm,
-    paddingHorizontal: 20, paddingTop: 18, paddingBottom: spacing.lg,
-  },
-  widePaneRight: { minWidth: 0 },
-  // split tier (foldable/landscape phone): equal halves so the divider lands on the hinge.
-  paneHalf: { flexGrow: 1, flexShrink: 1, flexBasis: 0, minWidth: 0 },
-  // desktop tier: the editor is a steady reading column, the feed takes the rest as the hero.
-  editorSidebar: { width: 460, flexGrow: 0, flexShrink: 0 },
-  feedHero: { flexGrow: 1, flexShrink: 1, flexBasis: 0, minWidth: 0 },
-  // Result list under the hero feed: takes only the room left over, scrolls if longer.
-  wideResults: { flexShrink: 1, flexGrow: 0 },
-  wideResultsContent: { gap: spacing.sm, paddingBottom: spacing.sm },
-  wideEditorContent: { width: "100%", maxWidth: 720, alignSelf: "center" },
+  body: { flex: 1 },
 
   saveStatusRow:  { flexDirection: "row", alignItems: "center", gap: 5 },
   saveStatusText: { fontSize: 13, color: colors.textMuted },

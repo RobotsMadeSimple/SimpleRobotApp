@@ -171,8 +171,9 @@ function CommandEditRow({
 
 // ── Page ────────────────────────────────────────────────────────────────────────
 
-export default function SerialDevicePage() {
-  const { deviceId } = useLocalSearchParams<{ deviceId: string }>();
+export default function SerialDevicePage({ embedded, deviceId: deviceIdProp }: { embedded?: boolean; deviceId?: string } = {}) {
+  const params = useLocalSearchParams<{ deviceId?: string }>();
+  const deviceId = (deviceIdProp ?? params.deviceId) as string;
   const device = useSerialDevice(deviceId);
 
   const [sendText, setSendText] = useState("");
@@ -276,7 +277,7 @@ export default function SerialDevicePage() {
   if (!device) {
     return (
       <View style={{ flex: 1, backgroundColor: colors.background }}>
-        <PageHeader title="Serial Device" subtitle="" />
+        {!embedded && <PageHeader title="Serial Device" subtitle="" />}
         <Screen>
           <EmptyState title="Device not found" subtitle="This serial device is no longer configured." />
         </Screen>
@@ -286,7 +287,7 @@ export default function SerialDevicePage() {
 
   return (
     <View style={{ flex: 1, backgroundColor: colors.background }}>
-      <PageHeader title={device.name} subtitle={`${device.portName} · ${device.baudRate} baud`} />
+      {!embedded && <PageHeader title={device.name} subtitle={`${device.portName} · ${device.baudRate} baud`} />}
       <Screen>
         <DeviceStatusBar
           connected={device.connected}

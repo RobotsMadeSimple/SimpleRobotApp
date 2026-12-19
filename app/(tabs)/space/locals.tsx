@@ -16,11 +16,12 @@ import {
   type,
 } from "@/src/components/ui/kit";
 import { Local } from "@/src/models/robotModels";
+import { motionWarningSuffix } from "@/src/models/robotActivity";
 import { useLocals, useRobotStatus } from "@/src/providers/RobotProvider";
 import { robotClient } from "@/src/services/RobotConnectService";
 import { usePushOnce } from "@/src/hooks/usePushOnce";
-import { Edit2, Grid3x3, Plus } from "lucide-react-native";
-import { Pressable, StyleSheet, Text, View } from "react-native";
+import { Grid3x3, Plus } from "lucide-react-native";
+import { StyleSheet, Text, View } from "react-native";
 import { appAlert } from "@/src/components/ui/AppAlert";
 import { Space3DToggle, SpaceList3DLayout, useRememberedFlag } from "@/src/components/space/space3d";
 import type { Cell3DOptions, Cell3DTarget } from "@/src/components/ui/cell3d/bridge";
@@ -64,8 +65,19 @@ export default function LocalsPage() {
     );
   }
 
-  function toggleActiveLocal(name: string) {
-    robotClient.setActiveLocal(activeLocal === name ? "None" : name);
+  // Setting the active local is confirmed first (and warns if the robot is live),
+  // since the radio is now a deliberate action separate from opening the editor.
+  function confirmSetLocal(name: string, label: string) {
+    const clearing = name === "None";
+    appAlert(
+      clearing ? "Clear active local" : "Set active local",
+      (clearing ? "Use world coordinates (no local offset)?" : `Make "${label}" the active local?`) +
+        motionWarningSuffix(status, "local"),
+      [
+        { text: "Cancel", style: "cancel" },
+        { text: clearing ? "Clear local" : "Set local", onPress: () => robotClient.setActiveLocal(name) },
+      ]
+    );
   }
 
   // ── Render ─────────────────────────────────────────────────────────────────
@@ -88,7 +100,7 @@ export default function LocalsPage() {
             title="No Local"
             subtitleNode={<Text style={styles.localCoords}>World origin (0, 0, 0)</Text>}
             selected={activeLocal === ""}
-            onPress={() => robotClient.setActiveLocal("None")}
+            onPress={() => confirmSetLocal("None", "No Local")}
             tint={accents.purple}
             style={styles.radioRowPad}
             right={
@@ -133,7 +145,8 @@ export default function LocalsPage() {
                       </View>
                     }
                     selected={isActive}
-                    onPress={() => toggleActiveLocal(local.name)}
+                    onPress={() => openEdit(local)}
+                    onRadioPress={() => confirmSetLocal(local.name, local.name)}
                     tint={accents.purple}
                     style={[isActive && styles.localRowActive, styles.radioRowPad]}
                     right={
@@ -143,17 +156,6 @@ export default function LocalsPage() {
                             <Text style={styles.activeChipText}>Active</Text>
                           </View>
                         )}
-
-                        {/* Edit */}
-                        <Pressable
-                          style={styles.iconBtn}
-                          onPress={() => openEdit(local)}
-                          hitSlop={8}
-                          accessibilityRole="button"
-                          accessibilityLabel={`Edit ${local.name}`}
-                        >
-                          <Edit2 size={16} color={colors.textMuted} />
-                        </Pressable>
 
                         {/* Delete */}
                         <DeleteIconButton style={styles.iconBtn} onPress={() => confirmDelete(local.name)} />

@@ -122,8 +122,9 @@ function NanoDetail({ nano, isWide }: { nano: IoDeviceState; isWide: boolean }) 
   return <>{digital}{loadcellSection}</>;
 }
 
-export default function IoDevicesPage() {
-  const { deviceId } = useLocalSearchParams<{ deviceId?: string }>();
+export default function IoDevicesPage({ embedded, deviceId: deviceIdProp }: { embedded?: boolean; deviceId?: string } = {}) {
+  const params = useLocalSearchParams<{ deviceId?: string }>();
+  const deviceId = deviceIdProp ?? params.deviceId;
   const ioDevices = useIoDevices();
   const isWide = useIsWide();
   const pushOnce = usePushOnce();
@@ -136,10 +137,12 @@ export default function IoDevicesPage() {
 
   return (
     <View style={{ flex: 1, backgroundColor: colors.background }}>
-      <PageHeader
-        title={nano ? nano.name : "Arduino Nano"}
-        subtitle={nano ? "Serial-connected microcontroller" : "Device not found"}
-      />
+      {!embedded && (
+        <PageHeader
+          title={nano ? nano.name : "Arduino Nano"}
+          subtitle={nano ? "Serial-connected microcontroller" : "Device not found"}
+        />
+      )}
       <Screen>
         {nano ? (
           <>

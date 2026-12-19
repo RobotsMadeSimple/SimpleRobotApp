@@ -84,7 +84,7 @@ export default function ConveyorsPage() {
   return (
     <View style={s.page}>
       <NotConnectedOverlay />
-      <PageHeader title="Conveyors" subtitle="Belts the robot tracks moving parts on" right={<Space3DToggle on={show3d} onChange={setShow3d} />} />
+      <PageHeader title="Conveyor Tracking" subtitle="Belts the robot tracks moving parts on" right={<Space3DToggle on={show3d} onChange={setShow3d} />} />
       <SpaceList3DLayout show={show3d} persistKey="space-conveyors" options={VIEW3D_OPTIONS}>
       <Screen>
         <SectionHeader

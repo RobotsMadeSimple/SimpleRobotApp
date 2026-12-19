@@ -15,6 +15,11 @@ import type { Crumb } from "@/src/components/ui/kit";
 
 // ── Shared types & helpers ────────────────────────────────────────────────────
 
+
+/** Aside column width, and the narrowest the list may get beside it before the aside moves below. */
+const ASIDE_W = 300;
+const MIN_LIST_W = 440;
+
 export type SortKey = "name" | "modified";
 export type SortDir = "asc" | "desc";
 export type SortState = { key: SortKey; dir: SortDir };
@@ -106,6 +111,12 @@ interface Props {
   /** Optional overlay rendered before the header (e.g. NotConnectedOverlay). */
   topOverlay?: ReactNode;
   /**
+   * A KPI/stat strip rendered full-width at the TOP of the content, above the
+   * toolbar and list, on every width. Pass the tiles wrapped in your own row
+   * View. Preferred over `aside` for at-a-glance page counts.
+   */
+  headerStats?: ReactNode;
+  /**
    * Summary/reference content (StatTiles, camera lists). Wide screens park it
    * in a right-hand column beside the list so the extra width carries data
    * instead of whitespace. Deliberately NOT rendered on narrow screens, where
@@ -119,11 +130,15 @@ export function ProgramListLayout({
   title, subtitle, crumbs, accentColor, addLabel, addHint, onAdd, secondaryAdd,
   search, onSearchChange, sort, onSortChange,
   isEmpty, hasResults, emptyIcon, emptyTitle, emptySubtitle,
-  topOverlay, aside, children,
+  topOverlay, headerStats, aside, children,
 }: Props) {
   const activeChipBg = accentColor + "22"; // ~13 % opacity tint
   const wideContent = useWideContent();
   const isWide = useIsWide();
+  // The aside column only goes beside the list when the list keeps a readable width next to it
+  // (a wide window can still have a narrow content area once the sidebar nav takes its share).
+  const [bodyWidth, setBodyWidth] = useState(0);
+  const asideBeside = bodyWidth >= ASIDE_W + spacing.lg + MIN_LIST_W + spacing.lg * 2;
   const [chooser, setChooser] = useState(false);
   // With a second way to add, "New" asks which one; otherwise it adds straight away.
   const pressAdd = secondaryAdd ? () => setChooser(true) : onAdd;
@@ -246,10 +261,13 @@ export function ProgramListLayout({
         style={s.scroll}
         contentContainerStyle={[s.content, wideContent]}
         showsVerticalScrollIndicator={false}
+        onLayout={e => setBodyWidth(e.nativeEvent.layout.width)}
       >
+        {headerStats}
+
         {isWide && toolbar}
 
-        {isWide && aside ? (
+        {isWide && aside && asideBeside ? (
           <View style={s.wideRow}>
             <View style={s.wideMain}>
               {list}
@@ -261,6 +279,8 @@ export function ProgramListLayout({
           <>
             {list}
             {addCta}
+            {/* Wide window but too little room beside the list: the aside sits under it instead. */}
+            {isWide && aside ? <View style={s.asideBelow}>{aside}</View> : null}
           </>
         )}
       </ScrollView>
@@ -287,7 +307,8 @@ const s = StyleSheet.create({
   // Wide: list on the left, summary/reference column on the right.
   wideRow:   { flexDirection: "row", gap: spacing.lg, alignItems: "flex-start" },
   wideMain:  { flex: 1, gap: spacing.md, minWidth: 0 },
-  wideAside: { width: 300, gap: spacing.md },
+  wideAside: { width: ASIDE_W, gap: spacing.md },
+  asideBelow: { gap: spacing.md, marginTop: spacing.sm },
 
   toolbarBar: {
     backgroundColor: colors.surface,

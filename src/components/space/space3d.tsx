@@ -6,7 +6,7 @@ import { Pressable, StyleSheet, Text, useWindowDimensions, View } from "react-na
 
 import type { Cell3DOptions, Cell3DPreview, Cell3DSet, Cell3DTarget } from "@/src/components/ui/cell3d/bridge";
 import { Cell3DView } from "@/src/components/ui/cell3d/Cell3DView";
-import { Button, Card, colors, spacing, type } from "@/src/components/ui/kit";
+import { Button, Card, colors, Screen, spacing, type } from "@/src/components/ui/kit";
 import { useIsWide, usePaneLayout } from "@/src/components/ui/responsive";
 import type { Grid, Point, RobotStack } from "@/src/models/robotModels";
 import { useGrids, usePoints, useStacks } from "@/src/providers/RobotProvider";
@@ -107,9 +107,14 @@ export function useRememberedFlag(key: string, initial: boolean): [boolean, (v: 
  * values (`preview`). Open / closed is remembered on this device for every editor at once; the
  * viewer only mounts while open and while the screen is focused.
  */
+const ROBOT_ONLY = { robotOnly: true } as const;
+
 export function SpacePreview3D({
   preview, sets, highlight, hint, persistKey = "space-edit", pointIds, onPick,
+  collapsible = true, height, fill, captureToken, captureSubject, onViewCapture, robotOnly,
 }: {
+  /** Draw just the robot and its tool — none of the cell package's props, parts or pieces. */
+  robotOnly?: boolean;
   /** A tap on a marker (e.g. a grid cell / stack slot → its move sheet). */
   onPick?: (t: Cell3DTarget | null) => void;
   preview?: Cell3DPreview | null;
@@ -118,44 +123,69 @@ export function SpacePreview3D({
   /** A short note beside the title, e.g. why nothing is drawn yet. */
   hint?: string;
   persistKey?: string;
+  /** Bump to grab the current preview as a PNG (reply via `onViewCapture`) — e.g. a tool thumbnail. */
+  captureToken?: string;
+  captureSubject?: "view" | "tool";
+  onViewCapture?: (dataUrl: string, token?: string) => void;
   /** The saved points that belong to the item (e.g. its base point), shown while the rest stay
    *  hidden. Without it saved points start hidden (the Points chip shows them all). */
   pointIds?: string[];
+  /** false → always shown, no collapse toggle (the header becomes a static label). */
+  collapsible?: boolean;
+  /** Explicit viewer height (px); overrides the pane-based default. */
+  height?: number;
+  /** Stretch the viewer to fill the parent's height (a flex column) instead of a fixed height. */
+  fill?: boolean;
 }) {
   const [open, setOpen] = useRememberedFlag("space.preview3d.open", true);
+  const shown = collapsible ? open : true;
   const focused = useScreenFocused();
   const pane = usePaneLayout();
-  const { height } = useWindowDimensions();
-  const h = pane === "desktop"
-    ? Math.round(Math.max(340, Math.min(460, height * 0.44)))
+  const { height: winH } = useWindowDimensions();
+  const h = height ?? (pane === "desktop"
+    ? Math.round(Math.max(340, Math.min(460, winH * 0.44)))
     : pane === "split"
-      ? Math.round(Math.max(300, Math.min(420, height * 0.36)))
-      : Math.round(Math.max(240, Math.min(320, height * 0.34)));
+      ? Math.round(Math.max(300, Math.min(420, winH * 0.36)))
+      : Math.round(Math.max(240, Math.min(320, winH * 0.34))));
+  const viewerStyle = fill ? ({ flex: 1 } as const) : ({ height: h } as const);
 
   return (
-    <Card padded={false} style={s.card}>
-      <Pressable
-        style={[s.header, open && s.headerOpen]}
-        onPress={() => setOpen(!open)}
-        accessibilityRole="button"
-        accessibilityState={{ expanded: open }}
-      >
-        {open ? <ChevronDown size={16} color={colors.textMuted} /> : <ChevronRight size={16} color={colors.textMuted} />}
-        <Text style={s.title}>3D preview</Text>
-        {!!hint && <Text style={s.hint} numberOfLines={1}>{hint}</Text>}
-      </Pressable>
-      {open && focused && (
+    <Card padded={false} style={[s.card, fill && s.cardFill]}>
+      {/* Filling a wide editor's right column, the view speaks for itself: no "3D preview" banner,
+          so it takes the column's full height. */}
+      {fill ? null : collapsible ? (
+        <Pressable
+          style={[s.header, open && s.headerOpen]}
+          onPress={() => setOpen(!open)}
+          accessibilityRole="button"
+          accessibilityState={{ expanded: open }}
+        >
+          {open ? <ChevronDown size={16} color={colors.textMuted} /> : <ChevronRight size={16} color={colors.textMuted} />}
+          <Text style={s.title}>3D preview</Text>
+          {!!hint && <Text style={s.hint} numberOfLines={1}>{hint}</Text>}
+        </Pressable>
+      ) : (
+        <View style={[s.header, s.headerOpen]}>
+          <Text style={s.title}>3D preview</Text>
+          {!!hint && <Text style={s.hint} numberOfLines={1}>{hint}</Text>}
+        </View>
+      )}
+      {shown && focused && (
         <Cell3DView
-          style={{ height: h }}
+          style={viewerStyle}
           persistKey={persistKey}
-          options={{ trail: false, points: !!pointIds, pointIds: pointIds ?? null, locals: false, sets: true, toggles: ["points", "locals", "sets"], controls: pane === "single" ? "views" : "full", fit: "items" }}
+          options={{ trail: false, points: !!pointIds, pointIds: pointIds ?? null, locals: false, sets: false, toggles: ["points", "locals", "sets"], controls: pane === "single" ? "views" : "full", fit: "items" }}
           sets={sets}
           highlight={highlight}
           preview={preview ?? null}
           onPick={onPick}
+          captureToken={captureToken}
+          captureSubject={captureSubject}
+          onViewCapture={onViewCapture}
+          cellOverride={robotOnly ? ROBOT_ONLY : undefined}
         />
       )}
-      {open && !focused && <View style={{ height: h }} />}
+      {shown && !focused && <View style={viewerStyle} />}
     </Card>
   );
 }
@@ -221,12 +251,40 @@ export function SpaceList3DLayout({
   );
 }
 
+/**
+ * A Space editor / teach page: its form plus the live 3D preview. Wide (split + desktop): the form
+ * scrolls in a column on the left while the 3D view stays fixed on screen, filling the right column's
+ * height — it never scrolls away with the form. Narrow (phones): one scrolling page, viewer under the
+ * form. `viewer` gets `fill` (stretch to the column) and may be null when there's nothing to draw yet.
+ */
+export function SpaceEditLayout({ form, viewer }: {
+  form: ReactNode;
+  viewer?: ((fill: boolean) => ReactNode) | null;
+}) {
+  const pane = usePaneLayout();
+  if (pane === "single" || !viewer) return <Screen>{form}{viewer ? viewer(false) : null}</Screen>;
+  return (
+    <View style={s.editRow}>
+      <View style={pane === "desktop" ? s.editFormDesktop : s.editFormSplit}>
+        <Screen contentStyle={s.editFormContent}>{form}</Screen>
+      </View>
+      <View style={s.editViewer}>{viewer(true)}</View>
+    </View>
+  );
+}
+
 const s = StyleSheet.create({
   fill: { flex: 1 },
   strip: { height: SPACE_LIST_3D_HEIGHT },
   wideRow: { flex: 1, flexDirection: "row" },
+  editRow: { flex: 1, flexDirection: "row" },
+  editFormDesktop: { width: 460 },
+  editFormSplit: { width: "45%", minWidth: 340, maxWidth: 460 },
+  editFormContent: { paddingHorizontal: spacing.lg, paddingRight: spacing.sm },
+  editViewer: { flex: 1, minWidth: 0, padding: spacing.lg, paddingLeft: spacing.sm },
   viewerPane: { flex: 1, borderRightWidth: StyleSheet.hairlineWidth, borderRightColor: colors.border },
   card: { overflow: "hidden" },
+  cardFill: { flex: 1 },
   header: {
     flexDirection: "row",
     alignItems: "center",

@@ -1119,7 +1119,7 @@ export type ProgramStep = {
   conveyorAction?: string;  // ConveyorAction: "RunForward" | "RunReverse" | "Stop"
   rotaryDirection?: number; // RotaryIndex: 1 | -1
   rotaryCount?: number;     // RotaryIndex: number of indexes
-  siloAction?: string;      // SiloAction: "Home" | "Present" | "Refill" | "SetCount"
+  siloAction?: string;      // SiloAction: "Home" | "Present" | "Accept" | "Refill" | "SetCount"
   siloCount?: number;       // SiloAction "SetCount": parts now in the silo (expression-capable)
   // Conveyor tracking (controller docs/conveyor-tracking.md) — linked by the conveyor's stable id.
   conveyorId?: string;      // ConveyorTrack/AddPart/ClearQueue; ConveyorEndTracking: optional (default = the tracked one)
@@ -1734,6 +1734,12 @@ export type Tool = {
   rx: number
   ry: number
   rz: number
+  /** Optional 3D model that rides the flange when this tool is active (meshes / mount transform /
+   * moving parts — the shape the cell viewer reads). Lives on the Tool so it travels with it. */
+  model?: Record<string, unknown> | null
+  /** Optional thumbnail image (data URL) shown on the Tools list + editor — an auto iso view of the
+   * tool on the robot, or the user's own image / a saved preview view. */
+  thumbnail?: string | null
 }
 
 export type Local = {
@@ -1870,6 +1876,10 @@ export type RobotStatus = {
   homingState: string,
   driverConnected: boolean,
   driverOk: boolean,
+  /** Motion board kind ("STB4100" | "SerialStepper"); older controllers omit it (= STB4100). */
+  motionDriver?: string,
+  /** Serial step board variant from its firmware ("uno" = Uno + CNC Shield, "anet"); null until seen. */
+  motionBoard?: string | null,
 
   // Merged in RobotConnectService from the cached GetPrograms summary + the per-poll
   // activePrograms live block; the controller no longer sends the full list every poll.
@@ -1912,6 +1922,12 @@ export type RobotStatus = {
   estopReason?: string | null,
   activeAlarmCount?: number,
   lastAlarmUpdate?: number,
+
+  // Live aux-axis positions, keyed "<deviceId>:<axisIndex>" (mm for a linear axis, else raw steps),
+  // and the part count held per Silo-role axis. Broadcast every status poll so the aux controls and
+  // the 3D viewer track a move live. Optional: older controllers omit them.
+  auxAxes?: Record<string, number>,
+  siloCounts?: Record<string, number>,
 }
 
 export function createDefaultStatus(): RobotStatus {

@@ -52,6 +52,7 @@ import {
   useIoDevices,
   usePoints,
   useRelayIO,
+  useRobotStatusValue,
   useSelectedRobot,
   useSerialDevices,
   useStacks,
@@ -83,6 +84,8 @@ import { SHORT_BREAKPOINT, useIsWide } from "@/src/components/ui/responsive";
 import { openCalibrationWizard } from "@/src/components/ui/calibration/CameraCalibrationControls";
 import { ManualPanel } from "@/src/components/docs/ManualPanel";
 import { openManual } from "@/src/docs/navigation";
+import { isAstroType } from "@/src/models/robotTypes";
+import { motionBoardInfo } from "@/src/models/motionBoards";
 
 type SubPage = null | "point" | "speed" | "posOffset" | "toolOffset" | "posOverride" | "jumpHeight" | "blend" | "moveStop";
 
@@ -155,9 +158,12 @@ export function StepConfigModal({
   const ioDevices         = useIoDevices();
   const serialDevices     = useSerialDevices();
   const relay         = useRelayIO();
+  const motionDriver  = useRobotStatusValue(s => s.motionDriver);
+  const motionBoard   = useRobotStatusValue(s => s.motionBoard);
+  const board         = motionBoardInfo(motionDriver, motionBoard);
   const robot         = useSelectedRobot();
   // ASTRO and CNC 4-axis robots only have Z rotation — hide RX/RY offset fields.
-  const rzOnly        = robot?.robotType === 'ASTRO' || robot?.robotType === 'CNC4Axis';
+  const rzOnly        = isAstroType(robot?.robotType) || robot?.robotType === 'CNC4Axis';
   const [draft, setDraft]           = useState<ProgramStep | null>(null);
   const [pulseMsText, setPulseMs]   = useState("");
   const [subPage, setSubPage]       = useState<SubPage>(null);
@@ -1523,7 +1529,7 @@ export function StepConfigModal({
             <Text style={ms.fieldLabel}>CARD</Text>
             <View style={ms.segRow}>
               {([
-                { key: "stb",   label: "STB4100", Icon: CircuitBoard, color: colors.success, enabled: ioConfig?.enableStbCard   ?? true  },
+                { key: "stb",   label: board.shortName, Icon: CircuitBoard, color: colors.success, enabled: ioConfig?.enableStbCard   ?? true  },
                 { key: "relay", label: "Relay",   Icon: Radio,        color: "#0891b2", enabled: ioConfig?.enableRelayCard  ?? false },
                 { key: "io",  label: "IO Device",    Icon: Cpu,          color: "#4f46e5", enabled: ioConfig?.enableIoDevices  ?? true  },
               ] as const).filter(c => c.enabled).map(({ key, label, Icon, color }) => {
@@ -1545,14 +1551,16 @@ export function StepConfigModal({
 
             {selectedCard === "stb" && (
               <>
-                <Text style={[ms.fieldLabel, { marginTop: 12 }]}>OUTPUT NUMBER</Text>
+                <Text style={[ms.fieldLabel, { marginTop: 12 }]}>OUTPUT</Text>
                 <View style={ms.segRow}>
-                  {[1, 2, 3, 4].map(n => {
+                  {board.outputs.map(({ n, label }) => {
                     const active = (draft!.outputNumber ?? 1) === n;
+                    // The STB4100 names its outputs by number; other boards by their header names.
+                    const text = board.shortName === "STB4100" ? String(n) : label;
                     return (
-                      <TouchableOpacity key={n} style={[ms.seg, active && ms.segActive]}
+                      <TouchableOpacity key={n} style={[ms.seg, active && ms.segActive, { flex: 1 }]}
                         onPress={() => set({ outputNumber: n })} activeOpacity={0.8}>
-                        <Text style={[ms.segText, active && ms.segTextActive]}>{n}</Text>
+                        <Text style={[ms.segText, active && ms.segTextActive]} numberOfLines={1}>{text}</Text>
                       </TouchableOpacity>
                     );
                   })}
@@ -1829,7 +1837,11 @@ export function StepConfigModal({
                   onChangeValue={v => set({ loopCount: v !== undefined ? Math.round(v) : 1 })}
                   onChangeExpr={setExpr} variables={variables} />
                 <Text style={[ms.fieldLabel, { marginTop: 14 }]}>INDEX VARIABLE  (optional)</Text>
-                <Text style={ms.hintText}>Set to the current iteration number (0-based).</Text>
+                <Text style={ms.hintText}>
+                  Set to the current iteration number (0-based). The loop creates it — read it inside
+                  the loop{draft!.forEachIndexVariableName ? ` as $${draft!.forEachIndexVariableName}` : ""};
+                  it isn't a declared program variable, so it won't appear in the Variables list.
+                </Text>
                 <View style={{ flexDirection: "row", alignItems: "center", marginTop: 6 }}>
                   <Text style={{ fontSize: 13, color: accents.purple, fontWeight: "600", marginRight: 6 }}>$</Text>
                   <TouchableOpacity
@@ -1919,7 +1931,11 @@ export function StepConfigModal({
                 />
 
                 <Text style={[ms.fieldLabel, { marginTop: 14 }]}>INDEX VARIABLE  (optional)</Text>
-                <Text style={ms.hintText}>Receives the current iteration index (0-based).</Text>
+                <Text style={ms.hintText}>
+                  Receives the current iteration index (0-based). The loop creates it — read it inside
+                  the loop{draft!.forEachIndexVariableName ? ` as $${draft!.forEachIndexVariableName}` : ""};
+                  it isn't a declared program variable, so it won't appear in the Variables list.
+                </Text>
                 <View style={{ flexDirection: "row", alignItems: "center", marginTop: 6 }}>
                   <Text style={{ fontSize: 13, color: accents.purple, fontWeight: "600", marginRight: 6 }}>$</Text>
                   <TouchableOpacity
@@ -2967,16 +2983,17 @@ export function StepConfigModal({
             <>
               {deviceAndMotor}
               <Text style={[ms.fieldLabel, { marginTop: 12 }]}>ACTION</Text>
-              <View style={ms.segRow}>
+              <View style={[ms.segRow, { flexWrap: "wrap" }]}>
                 {([
                   { label: "Home",      val: "Home" },
                   { label: "Present",   val: "Present" },
+                  { label: "Accept",    val: "Accept" },
                   { label: "Refill",    val: "Refill" },
                   { label: "Set count", val: "SetCount" },
                 ] as const).map(({ label, val }) => {
                   const active = action === val;
                   return (
-                    <TouchableOpacity key={val} style={[ms.seg, active && ms.segActive, { flex: 1 }]}
+                    <TouchableOpacity key={val} style={[ms.seg, active && ms.segActive, { flexGrow: 1, flexBasis: "auto", minWidth: 90 }]}
                       onPress={() => set({ siloAction: val })} activeOpacity={0.8}>
                       <Text style={[ms.segText, active && ms.segTextActive]} numberOfLines={1}>{label}</Text>
                     </TouchableOpacity>
@@ -3000,6 +3017,8 @@ export function StepConfigModal({
                   ? "Drives the platform down into the bottom stop and zeros it. The count is unchanged."
                   : action === "Present"
                   ? "Lifts the top part level with the rim, then counts it as taken. Fails with siloNotHomed or siloEmpty — catch them with a Try."
+                  : action === "Accept"
+                  ? "Lowers the platform one pitch to receive a part placed on top, then counts it as added. Fails with siloNotHomed or siloFull — catch them with a Try."
                   : action === "Refill"
                   ? "Sets the count to the silo's capacity, then homes so parts can be loaded from the top."
                   : "Sets the number of parts in the silo without moving."}
@@ -3962,7 +3981,7 @@ export function StepConfigModal({
             <ExpressionHelperPanel
               variables={variables}
               contextVariables={contextVariables}
-              contextLabel="Caller Variables"
+              contextLabel="In scope"
               style={{ width: panelWidth, maxHeight: cardMaxHeight }}
             />
           )}

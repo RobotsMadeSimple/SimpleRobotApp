@@ -2,6 +2,7 @@ import { JogButton } from "@/src/components/ui/JogButton";
 import { colors, radii } from "@/src/components/ui/kit";
 import { ChevronDown, ChevronUp } from "lucide-react-native";
 import { StyleSheet, Text, useWindowDimensions, View } from "react-native";
+import { useState } from "react";
 
 export type JointAxis = "j1" | "j2" | "j3" | "j4";
 
@@ -24,16 +25,19 @@ type Props = {
  * J1 = base rotation, J2 = shoulder, J3 = elbow, J4 = EOAT.
  */
 export function JointJogPanel({ onStart, onStopAxis, maxHeight }: Props) {
-  const { width } = useWindowDimensions();
+  const { width: winWidth } = useWindowDimensions();
+  // Size from the panel's own width, not the window's: on web / wide layouts the jog column is far
+  // narrower than the window, and window-sized buttons left no room for the gaps between columns.
+  const [width, setWidth] = useState<number | null>(null);
 
-  // 4 equal columns with 8 px gaps between them (3 gaps = 24 px). On short screens also cap
-  // by height — a column is two buttons plus the axis label.
-  const colWidth   = (width - 24 - 24) / 4;
-  const buttonSize = Math.min(Math.round(colWidth * 0.9), 80, maxHeight ? (maxHeight - 50) / 2.2 : Infinity);
+  // 4 equal columns with GAP px between them. On short screens also cap by height — a column is
+  // two buttons plus the axis label.
+  const colWidth   = width != null ? (width - GAP * 3) / 4 : (winWidth - 24 - GAP * 3) / 4;
+  const buttonSize = Math.min(Math.floor(colWidth), 80, maxHeight ? (maxHeight - 50) / 2.2 : Infinity);
   const iconSize   = Math.round(buttonSize * 0.45);
 
   return (
-    <View style={styles.grid}>
+    <View style={styles.grid} onLayout={e => setWidth(e.nativeEvent.layout.width)}>
       {JOINTS.map(({ key, label }) => (
         <View key={key} style={styles.column}>
           {/* Up */}
@@ -66,10 +70,13 @@ export function JointJogPanel({ onStart, onStopAxis, maxHeight }: Props) {
   );
 }
 
+const GAP = 8;
+
 const styles = StyleSheet.create({
   grid: {
     flexDirection: "row",
-    justifyContent: "space-evenly",
+    justifyContent: "center",
+    gap:            GAP,
     alignItems:     "center",
     width:          "100%",
   },

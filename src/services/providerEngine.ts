@@ -6,7 +6,7 @@ import { Accelerometer, Gyroscope, LightSensor, Magnetometer } from "expo-sensor
 import { AppState, Platform } from "react-native";
 import {
   mediaDevices, MediaStream, RTCIceCandidate, RTCPeerConnection, RTCSessionDescription,
-} from "react-native-webrtc";
+} from "@/src/services/webrtcShim";
 
 import {
   startForegroundStreaming, stopForegroundStreaming, type ForegroundServiceType,
@@ -758,6 +758,9 @@ class ProviderEngine {
     if (this.identityReady) return;
     if (!this.identityPromise) {
       this.identityPromise = (async () => {
+        // A web/desktop browser can view and edit a phone device but can never be its provider: with
+        // no phone id it is never "assigned here", so nothing streams from it.
+        if (Platform.OS === "web") { this.identityReady = true; return; }
         const id = await ensurePhoneIdentity();
         this.thisPhoneId = id.id;
         this.thisPhoneName = id.name;
@@ -817,6 +820,7 @@ class ProviderEngine {
    *  every saved setting, so this phone carries on where the previous one left off — streaming the
    *  camera and sensors that were on (unless `start` is false: the caller starts them itself). */
   async assignHere(opts: { start?: boolean } = {}) {
+    if (Platform.OS === "web") return;   // only a phone can provide a phone device
     await this.ensureIdentity();
     const deviceId = this.deviceId;
     if (!deviceId || !this.thisPhoneId) return;
@@ -922,6 +926,7 @@ class ProviderEngine {
   // (syncForeground runs then). The NFC guard stops a tag the phone sits on from opening another app
   // over this one — that's what let a mounted phone time out mid-stream.
   private syncStayAwake() {
+    if (Platform.OS === "web") return;   // a browser never streams, so there's nothing to keep awake
     setNfcGuard(this.active);
     if (this.active) activateKeepAwakeAsync(KEEP_AWAKE_TAG).catch(() => {});
     else { try { deactivateKeepAwake(KEEP_AWAKE_TAG); } catch { /* not held */ } }
@@ -1377,6 +1382,7 @@ class ProviderEngine {
     this.fgsKey = "";
     stopForegroundStreaming();
     this.syncHealth();
+    if (Platform.OS === "web") return;   // a browser never held the NFC guard or a wake lock
     setNfcGuard(false);
     try { deactivateKeepAwake(KEEP_AWAKE_TAG); } catch { /* not held */ }
   }

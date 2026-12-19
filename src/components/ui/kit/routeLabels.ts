@@ -34,7 +34,6 @@ export const ROUTE_LABELS: Record<string, string> = {
 
   // Control
   jog: "Jog & Teach",
-  "view-3d": "3D View",
 
   // I/O
   auxiliary:         "Aux Axis",
@@ -52,7 +51,7 @@ export const ROUTE_LABELS: Record<string, string> = {
   stacks:       "Stacks",
   "stack-edit": "Edit Stack",
   "stack-teach": "Teach Stack",
-  conveyors:    "Conveyors",
+  conveyors:    "Conveyor Tracking",
   "conveyor-edit": "Edit Conveyor",
   locals:       "Locals",
   "local-edit": "Edit Local",
@@ -60,6 +59,8 @@ export const ROUTE_LABELS: Record<string, string> = {
   tools:        "Tools",
   "tool-edit":  "Edit Tool",
   "teach-tcp":  "Teach TCP",
+  "view-3d":     "3D View",
+  "scene-editor": "Scene Editor",
 };
 
 /** Label for a route segment: the map entry, or Title Case of the slug. */

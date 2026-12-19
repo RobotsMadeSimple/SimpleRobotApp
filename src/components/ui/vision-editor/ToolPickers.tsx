@@ -1,8 +1,9 @@
 import React from "react";
 import { ScrollView, Text, TouchableOpacity, View } from "react-native";
 import {
-  Anchor, Barcode, Check, Circle, CornerDownRight, Crosshair, Hexagon, Image as ImageIcon, Minus,
-  MoveHorizontal, Palette, QrCode, Ruler, ScanLine, ScanSearch, Shapes, Spline, Sun, TriangleRight,
+  Anchor, Barcode, Check, Circle, Contrast, CornerDownRight, Crosshair, Droplets, Eraser, Haze, Hexagon,
+  Image as ImageIcon, Minus, MoveHorizontal, Palette, Pipette, QrCode, Rainbow, Ruler, ScanLine, ScanSearch,
+  Shapes, Shrink, Sparkles, SquareDashed, Spline, Sun, SunMedium, SunMoon, TriangleRight,
 } from "lucide-react-native";
 import { BottomSheet } from "@/src/components/ui/BottomSheet";
 import { accents, colors, spacing } from "@/src/components/ui/kit";
@@ -10,6 +11,7 @@ import {
   BARCODE_FORMAT_OPTIONS, FILTER_META, FILTER_TYPES, TOOL_CATEGORIES, TOOL_META, TOOL_TYPES,
   type FilterType, type ToolCategory, type VisionToolType,
 } from "@/src/models/visionTools";
+import { GroupedPickerModal, type PickerGroup } from "./GroupedPickerModal";
 import { ves } from "./visionEditorStyles";
 
 type IconC = React.ComponentType<{ size?: number; color?: string }>;
@@ -44,60 +46,70 @@ export function ToolTile({ type, size = 36 }: { type: VisionToolType; size?: num
   );
 }
 
-/** "Add tool" sheet: the catalogue grouped Locate / Measure / Presence & count / Read. */
+const CATEGORY_ICONS: Record<ToolCategory, IconC> = { locate: Crosshair, measure: Ruler, presence: ScanSearch, read: QrCode };
+
+const TOOL_GROUPS: PickerGroup[] = TOOL_CATEGORIES.map(cat => ({
+  key: cat.id, label: cat.label, description: cat.description, icon: CATEGORY_ICONS[cat.id],
+  color: CATEGORY_TINT[cat.id].fg, soft: CATEGORY_TINT[cat.id].bg,
+  items: TOOL_TYPES.filter(t => TOOL_META[t].category === cat.id)
+    .map(t => ({ key: t, label: TOOL_META[t].label, description: TOOL_META[t].description, icon: TOOL_ICONS[t] ?? ScanSearch })),
+}));
+
+/** "Add tool": the catalogue grouped Locate / Measure / Presence & count / Read, searchable. */
 export function ToolTypePicker({ visible, onSelect, onClose }: {
   visible: boolean;
   onSelect: (type: VisionToolType) => void;
   onClose: () => void;
 }) {
   return (
-    <BottomSheet visible={visible} onClose={onClose} title="Add Tool">
-      <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ gap: spacing.xs, paddingBottom: spacing.sm }}>
-        {TOOL_CATEGORIES.map(cat => (
-          <View key={cat.id} style={{ gap: 2 }}>
-            <Text style={[ves.sectionLabel, { marginTop: spacing.sm, color: CATEGORY_TINT[cat.id].fg }]}>{cat.label.toUpperCase()}</Text>
-            <Text style={[ves.sheetRowSub, { marginBottom: 2 }]}>{cat.description}</Text>
-            {TOOL_TYPES.filter(t => TOOL_META[t].category === cat.id).map(t => (
-              <TouchableOpacity
-                key={t}
-                style={ves.sheetRow}
-                onPress={() => { onClose(); onSelect(t); }}
-                activeOpacity={0.75}
-                accessibilityLabel={`Add ${TOOL_META[t].label}`}
-              >
-                <ToolTile type={t} />
-                <View style={{ flex: 1 }}>
-                  <Text style={ves.sheetRowName}>{TOOL_META[t].label}</Text>
-                  <Text style={ves.sheetRowSub}>{TOOL_META[t].description}</Text>
-                </View>
-              </TouchableOpacity>
-            ))}
-          </View>
-        ))}
-      </ScrollView>
-    </BottomSheet>
+    <GroupedPickerModal visible={visible} title="Add Tool" searchPlaceholder="Search all tools…" noun="tool"
+      groups={TOOL_GROUPS} onPick={k => onSelect(k as VisionToolType)} onClose={onClose} />
   );
 }
 
-/** "Add filter" sheet. */
+// ── Filters ──────────────────────────────────────────────────────────────────
+
+/** An icon per filter that hints at what it does to the image. */
+export const FILTER_ICONS: Record<FilterType, IconC> = {
+  channel: Rainbow, colorMask: Pipette,
+  blur: Droplets, median: Eraser, backgroundRemove: Haze,
+  threshold: Contrast, morph: Shrink, edges: SquareDashed,
+  contrast: SunMedium, invert: SunMoon,
+};
+
+type FilterGroupKey = "colour" | "clean" | "bw" | "tone";
+const FILTER_GROUP_DEFS: { key: FilterGroupKey; label: string; description: string; icon: IconC; color: string; soft: string; types: FilterType[] }[] = [
+  { key: "colour", label: "Colour", description: "Pick out a colour or a single channel", icon: Palette, color: accents.pink, soft: accents.pinkSoft, types: ["channel", "colorMask"] },
+  { key: "clean", label: "Smooth & clean", description: "Calm noise, remove speckle and even out the lighting", icon: Sparkles, color: accents.cyan, soft: accents.cyanSoft, types: ["blur", "median", "backgroundRemove"] },
+  { key: "bw", label: "Black & white", description: "Turn the image into shapes and edges, and tidy those shapes", icon: Contrast, color: accents.purple, soft: accents.purpleSoft, types: ["threshold", "morph", "edges"] },
+  { key: "tone", label: "Brightness", description: "Brighten, add contrast or swap dark and light", icon: Sun, color: accents.orange, soft: accents.orangeSoft, types: ["contrast", "invert"] },
+];
+
+/** Group colours by filter type, so the layer's filter list can tint its tiles to match the picker. */
+export const FILTER_TINT: Record<FilterType, { fg: string; bg: string }> = Object.fromEntries(
+  FILTER_GROUP_DEFS.flatMap(g => g.types.map(t => [t, { fg: g.color, bg: g.soft }])),
+) as Record<FilterType, { fg: string; bg: string }>;
+
+const FILTER_GROUPS: PickerGroup[] = FILTER_GROUP_DEFS.map(g => ({
+  key: g.key, label: g.label, description: g.description, icon: g.icon, color: g.color, soft: g.soft,
+  items: g.types.filter(t => FILTER_TYPES.includes(t))
+    .map(t => ({ key: t, label: FILTER_META[t].label, description: FILTER_META[t].description, icon: FILTER_ICONS[t] })),
+}));
+
+export function FilterIcon({ type, size = 18 }: { type: FilterType; size?: number }) {
+  const Icon = FILTER_ICONS[type] ?? SunMedium;
+  return <Icon size={size} color={FILTER_TINT[type]?.fg ?? accents.orange} />;
+}
+
+/** "Add filter": filters grouped by what they do, each with its icon, searchable. */
 export function FilterTypePicker({ visible, onSelect, onClose }: {
   visible: boolean;
   onSelect: (type: FilterType) => void;
   onClose: () => void;
 }) {
   return (
-    <BottomSheet visible={visible} onClose={onClose} title="Add Filter">
-      <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ gap: spacing.xs }}>
-        {FILTER_TYPES.map(t => (
-          <TouchableOpacity key={t} style={ves.sheetRow} onPress={() => { onClose(); onSelect(t); }} activeOpacity={0.75}>
-            <View style={{ flex: 1 }}>
-              <Text style={ves.sheetRowName}>{FILTER_META[t].label}</Text>
-              <Text style={ves.sheetRowSub}>{FILTER_META[t].description}</Text>
-            </View>
-          </TouchableOpacity>
-        ))}
-      </ScrollView>
-    </BottomSheet>
+    <GroupedPickerModal visible={visible} title="Add Filter" searchPlaceholder="Search all filters…" noun="filter"
+      groups={FILTER_GROUPS} onPick={k => onSelect(k as FilterType)} onClose={onClose} />
   );
 }
 

@@ -8,6 +8,7 @@ import { isNotImplementedCommand, robotClient } from "@/src/services/RobotConnec
 import { BuiltProgram, EditorMode, ListElementType, PluginStepContribution, Point, ProgramStep, ProgramVariable, StepType, ValidationProblem, imageDataUri, isStepEnabled, variableList } from "@/src/models/robotModels";
 import { findStep, mapStepTree, walkSteps } from "@/src/models/stepTree";
 import { router, useLocalSearchParams, useFocusEffect } from "expo-router";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 import {
   ArrowLeft,
   Camera,
@@ -296,6 +297,39 @@ function BodyHeaderRow({ row, condition, onEdit, onAdd, onPaste, onEnter, disabl
   );
 }
 
+// Big programs (hundreds of steps) used to mount every StepRow at once when the editor opened —
+// each row allocates a reanimated value + a PanResponder, so that synchronous burst froze the UI
+// for a beat (the "Edit" tap felt stuck). Instead we paint the first screenful immediately and
+// grow the window a chunk per frame until the whole list is up. Small programs render in full at
+// once (done from the start), so their behaviour is unchanged.
+const REVEAL_INITIAL = 40;   // rows mounted on the first frame
+const REVEAL_CHUNK   = 60;   // rows added each following frame
+const REVEAL_ROW_EST = 64;   // px per not-yet-mounted row, to hold scroll height steady while filling
+
+function useProgressiveReveal(total: number) {
+  const totalRef = useRef(total);
+  useEffect(() => { totalRef.current = total; });
+  const [count, setCount] = useState(() => Math.min(total, REVEAL_INITIAL));
+  const [done, setDone] = useState(total <= REVEAL_INITIAL);
+  useEffect(() => {
+    if (done) return;
+    let raf = 0;
+    const tick = () => {
+      setCount(c => {
+        const next = c + REVEAL_CHUNK;
+        if (next >= totalRef.current) { setDone(true); return totalRef.current; }
+        raf = requestAnimationFrame(tick);
+        return next;
+      });
+    };
+    raf = requestAnimationFrame(tick);
+    return () => { if (raf) cancelAnimationFrame(raf); };
+  }, [done]);
+  // Once the list has fully revealed, always render the live total (so later scope switches, which
+  // rebuild `rows`, show in full with no re-reveal).
+  return done ? total : Math.min(count, total);
+}
+
 export default function BuilderScreen() {
   const { name: editName, isRoutine: isRoutineParam, isBackground: isBackgroundParam, source: sourceParam, callerName: callerNameParam } = useLocalSearchParams<{ name?: string; isRoutine?: string; isBackground?: string; source?: string; callerName?: string }>();
   const builtPrograms = useBuiltPrograms();
@@ -307,6 +341,8 @@ export default function BuilderScreen() {
   useStepCatalog(connected);
   const points        = usePoints();
   const paneLayout    = usePaneLayout();
+  // Bottom safe-area inset so the footer action bar clears the gesture/home strip (order cb0ddc7d).
+  const insets        = useSafeAreaInsets();
   const isWide        = paneLayout !== "single";
   const isSplit       = paneLayout === "split";
   const isLocalMode   = sourceParam === 'local';
@@ -366,7 +402,9 @@ export default function BuilderScreen() {
   const markSaved = (d: EditorDoc) => setSavedSnapshot(docSnapshot(d));
   const isDirty = useMemo(() => docSnapshot(doc) !== savedSnapshot, [doc, savedSnapshot]);
 
-  const contextVariables = useMemo(() => {
+  // A routine borrows its caller program's variables as context (so $args read in the routine body
+  // resolve and show up in the Insert panel).
+  const callerVariables = useMemo(() => {
     if (!isRoutineMode || !contextProgramName) return [];
     return builtPrograms.find(p => p.name === contextProgramName)?.variables ?? [];
   }, [isRoutineMode, contextProgramName, builtPrograms]);
@@ -774,6 +812,40 @@ export default function BuilderScreen() {
 
   const currentSteps = useMemo(() => getStepsAtScope(steps, scopeStack), [steps, scopeStack]);
 
+  // Variables created by the enclosing loops of the current scope — a Loop's index variable (its
+  // iteration count) and a For-Each's value variable. They aren't declared in the program's
+  // variable list, but they ARE in scope inside the loop body, so the Insert panel should offer
+  // them (e.g. $wi) and the editor shouldn't treat them as unknown. (Order 342ea12d.)
+  const scopeVariables = useMemo<ProgramVariable[]>(() => {
+    const out: ProgramVariable[] = [];
+    const seen = new Set<string>();
+    const add = (loopId: string, raw?: string) => {
+      const name = raw?.trim().replace(/^\$/, "");
+      if (!name) return;
+      const key = name.toLowerCase();
+      if (seen.has(key)) return;
+      seen.add(key);
+      // isComputed → read-only: the loop manages these, so they appear for reading/insertion but
+      // are kept out of assignment-target pickers (which filter by isAssignableVariable).
+      out.push({ id: `scope:${loopId}:${name}`, name, value: 0, isComputed: true });
+    };
+    for (let i = 0; i < scopeStack.length; i++) {
+      const frame = scopeStack[i];
+      if (frame.kind !== "loop") continue;
+      const loop = getStepsAtScope(steps, scopeStack.slice(0, i)).find(s => s.id === frame.stepId);
+      if (!loop) continue;
+      add(loop.id, loop.forEachIndexVariableName);
+      add(loop.id, loop.forEachValueVariableName);
+    }
+    return out;
+  }, [steps, scopeStack]);
+
+  // Context variables for the Insert panel / expression resolver = loop-scope vars (inner first)
+  // then the caller's. A single "In scope" label covers both (see contextLabel below).
+  const contextVariables = useMemo(
+    () => [...scopeVariables, ...callerVariables],
+    [scopeVariables, callerVariables]);
+
   // Mirror currentSteps in a ref so drag callbacks always see the latest scoped array
   const currentStepsRef = useRef(currentSteps);
   useEffect(() => { currentStepsRef.current = currentSteps; }, [currentSteps]);
@@ -871,6 +943,8 @@ export default function BuilderScreen() {
   const rows = useMemo(
     () => buildRows(currentSteps, scopeStack, expanded, foldedSections, allPoints),
     [currentSteps, scopeStack, expanded, foldedSections, allPoints]);
+  // Window the initial mount so opening a long program is instant (see useProgressiveReveal).
+  const revealCount = useProgressiveReveal(rows.length);
   const draggedRef = useRef<string | null>(null);
   const rowDrag = useDragReorder(rows, next => dropRow(next));
   const rowRefs = useRef<Map<string, View>>(new Map());
@@ -1102,9 +1176,14 @@ export default function BuilderScreen() {
   // scope is handled by the scope header above the steps pane instead.
   function exitBuilder() {
     if (selectMode) { exitSelect(); return; }
-    // Always back to the program list this program belongs to, not one step back in history.
+    // A routine opened from a program's "Enter" (callerName set) returns straight
+    // to that calling program — one step back in history — instead of jumping to
+    // the Routines list it was never navigated through. Otherwise, go to the
+    // program list this program belongs to rather than retracing history.
     const listHref = headerCrumbs[headerCrumbs.length - 2].href as string;
-    const leaveBuilder = () => router.dismissTo(listHref as never);
+    const leaveBuilder = (callerNameParam && router.canGoBack())
+      ? () => router.back()
+      : () => router.dismissTo(listHref as never);
     if (!isDirty) { leaveBuilder(); return; }
     appAlert(
       "Unsaved Changes",
@@ -1759,7 +1838,7 @@ export default function BuilderScreen() {
             onPaste={canPaste ? () => pasteStep(atScope(scopeStack, 0)) : undefined}
             disabled={dragging}
           />
-          {rows.map((r, i) => {
+          {rows.slice(0, revealCount).map((r, i) => {
             const drop = rowDrag.dropAt(r.id, i);
             const nested = r.depth > 0;
             const indent = nested ? { marginLeft: (r.depth - 1) * INDENT + 6, paddingLeft: INDENT - 6, borderLeftWidth: 2, borderLeftColor: colors.border } : undefined;
@@ -1850,6 +1929,9 @@ export default function BuilderScreen() {
               </View>
             );
           })}
+          {revealCount < rows.length && (
+            <View style={{ height: (rows.length - revealCount) * REVEAL_ROW_EST }} pointerEvents="none" />
+          )}
         </View>
       )}
 
@@ -1878,9 +1960,12 @@ export default function BuilderScreen() {
   // bar — the bar's floating buttons can clip off-screen at some widths.
   // Exit is here too: the wide header has no back arrow, and leaving the
   // builder must still go through the unsaved-changes prompt.
-  const headerActions = isWide ? (
-    <View style={{ flexDirection: "row", gap: spacing.sm }}>
-      {editorTools("header")}
+  // Wide: the editing tools + Exit/Save live in a bottom action bar (like narrow) rather than
+  // crammed into the top-right of the header, which keeps the header to just the crumbs + title.
+  const wideFooter = isWide ? (
+    <View style={[styles.wideFooterBar, { paddingBottom: 12 + insets.bottom }]}>
+      {editorTools("footer")}
+      <View style={{ flex: 1 }} />
       <ActionButton
         label={inScope ? "Leave Block" : "Exit"}
         icon={<ArrowLeft size={14} color={colors.textSecondary} />}
@@ -1909,13 +1994,13 @@ export default function BuilderScreen() {
         onPress={handleSave}
       />
     </View>
-  ) : undefined;
+  ) : null;
 
   // Narrow: one bottom bar holds the editing tools (compact icon buttons) and the save
   // actions, Save filling what is left so it stays the main action. The tools scroll
   // sideways only if a very narrow screen can't fit them all.
   const narrowFooter = (
-    <View style={styles.bottomBar}>
+    <View style={[styles.bottomBar, { paddingBottom: 14 + insets.bottom }]}>
       <ScrollView
         horizontal
         showsHorizontalScrollIndicator={false}
@@ -1958,11 +2043,14 @@ export default function BuilderScreen() {
   // the same unsaved-changes prompt as the header's Exit button.
 
   const rootStepCount = steps.length;
-  const headerSubtitle = inScope
-    ? `${currentSteps.length} step${currentSteps.length !== 1 ? "s" : ""} in this block`
-    : `${programName.trim() ? programName.trim() : "Untitled"} · ${rootStepCount} step${rootStepCount !== 1 ? "s" : ""}` +
-      `${variables.length > 0 ? ` · ${variables.length} variable${variables.length !== 1 ? "s" : ""}` : ""}` +
-      `${isDirty ? " · unsaved changes" : ""}`;
+  const blockStepsLabel = `${currentSteps.length} step${currentSteps.length !== 1 ? "s" : ""} in this block`;
+  const programSubtitle =
+    `${programName.trim() ? programName.trim() : "Untitled"} · ${rootStepCount} step${rootStepCount !== 1 ? "s" : ""}` +
+    `${variables.length > 0 ? ` · ${variables.length} variable${variables.length !== 1 ? "s" : ""}` : ""}` +
+    `${isDirty ? " · unsaved changes" : ""}`;
+  // Narrow has a single header, so inside a block it reads the block's step count. Wide keeps the
+  // program description in the header and shows the block's own count in the right column instead.
+  const headerSubtitle = inScope ? blockStepsLabel : programSubtitle;
 
   const headerCrumbs = [
     { label: "Program", href: "/program" },
@@ -1987,9 +2075,8 @@ export default function BuilderScreen() {
       {isWide ? (
         <PageHeader
           title={builderTitle}
-          subtitle={headerSubtitle}
+          subtitle={programSubtitle}
           crumbs={headerCrumbs}
-          right={headerActions}
           onNavigate={guardedNavigate}
         />
       ) : (
@@ -2119,6 +2206,7 @@ export default function BuilderScreen() {
                     <ArrowLeft size={16} color={colors.text} />
                   </TouchableOpacity>
                   <View style={styles.scopeTrailWrap}>{breadcrumbTrail}</View>
+                  <Text style={styles.scopeStepCount} numberOfLines={1}>{blockStepsLabel}</Text>
                 </View>
               )}
               <ScrollView
@@ -2143,6 +2231,7 @@ export default function BuilderScreen() {
               </ScrollView>
             </View>
           </View>
+          {wideFooter}
         </>
       ) : inScope ? (
         <>
@@ -2816,6 +2905,16 @@ const styles = StyleSheet.create({
   },
   scopeTrailWrap: {
     flex: 1, flexDirection: "row", alignItems: "center", flexWrap: "wrap", gap: spacing.xs,
+  },
+  // The block's step count, shown at the right of the wide scope header (moved out of the top bar).
+  scopeStepCount: { fontSize: 13, color: colors.textSecondary, flexShrink: 0, marginLeft: spacing.sm },
+  // Wide bottom action bar — editor tools left, Exit + Save right (mirrors the narrow footer).
+  wideFooterBar: {
+    flexDirection: "row", alignItems: "center", gap: spacing.sm,
+    width: "100%", maxWidth: 1200, alignSelf: "center",
+    paddingHorizontal: spacing.lg, paddingTop: 10, paddingBottom: 12,
+    borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.border,
+    backgroundColor: colors.background,
   },
 
   bottomBar: {

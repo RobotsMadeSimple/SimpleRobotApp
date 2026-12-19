@@ -2,7 +2,7 @@ import { JogButton } from "@/src/components/ui/JogButton";
 import { AnimatedPressable } from "@/src/components/ui/AnimatedPressable";
 import { DeviceStatusBar, FirmwareChip, ios, IORow } from "@/src/components/ui/io/ioShared";
 import { useIsWide } from "@/src/components/ui/responsive";
-import { useIoDevices } from "@/src/providers/RobotProvider";
+import { useIoDevices, useRobotStatus } from "@/src/providers/RobotProvider";
 import { robotClient } from "@/src/services/RobotConnectService";
 import {
   AuxAxisChannelState,
@@ -30,6 +30,7 @@ import { usePushOnce } from "@/src/hooks/usePushOnce";
 import React, { ReactNode, useEffect, useState } from "react";
 import {
   Modal,
+  Pressable,
   StyleSheet,
   Switch,
   Text,
@@ -280,6 +281,8 @@ function AuxSetPositionModal({
   return (
     <Modal visible animationType="slide" transparent onRequestClose={onClose}>
       <View style={[styles.modalBackdrop, { paddingBottom: kb }]}>
+        {/* Tap anywhere outside the sheet to dismiss (sits behind the sheet). */}
+        <Pressable style={StyleSheet.absoluteFill} onPress={onClose} accessibilityLabel="Close" />
         <View style={styles.modalSheet}>
           <View style={styles.modalHeader}>
             <View style={styles.modalTitleRow}>
@@ -382,6 +385,8 @@ function GripperGapModal({ lo, hi, currentMm, onMove, onClose }: {
   return (
     <Modal visible animationType="slide" transparent onRequestClose={onClose}>
       <View style={[styles.modalBackdrop, { paddingBottom: kb }]}>
+        {/* Tap anywhere outside the sheet to dismiss (sits behind the sheet). */}
+        <Pressable style={StyleSheet.absoluteFill} onPress={onClose} accessibilityLabel="Close" />
         <View style={styles.modalSheet}>
           <View style={styles.modalHeader}>
             <View style={styles.modalTitleRow}>
@@ -470,6 +475,7 @@ function GripperSlider({ lo, hi, trackedMm, tint, onEnd, onDrag }: {
 
 function GripperControls({ device, axis }: { device: AuxDeviceState; axis: AuxAxisChannelState }) {
   const g = gripperGeom(axis);
+  const status = useRobotStatus();
   const [gapModal, setGapModal] = useState(false);
   const [dragMm, setDragMm]     = useState<number | null>(null);
 
@@ -505,7 +511,11 @@ function GripperControls({ device, axis }: { device: AuxDeviceState; axis: AuxAx
     robotClient.moveAux(device.deviceId, axis.axisIndex, delta, velSteps, accelSteps, accelSteps);
   };
 
-  const trackedMm = axis.position / g.spm;
+  // The jaw gap, live. Prefer the status broadcast's aux position (mm, pushed every 100 ms) over the
+  // 250 ms GetAuxState poll so the slider and readout track an open/close as it happens; fall back to
+  // the polled step position when the broadcast doesn't carry this axis.
+  const liveMm    = status.auxAxes?.[`${device.deviceId}:${axis.axisIndex}`];
+  const trackedMm = typeof liveMm === "number" ? liveMm : axis.position / g.spm;
 
   return (
     <View style={styles.gripperControls}>
@@ -598,8 +608,9 @@ function SiloSetCountModal({ capacity, current, onSet, onClose }: {
   const submit = () => { if (valid) { onSet(n); onClose(); } };
   return (
     <Modal visible animationType="slide" transparent onRequestClose={onClose}>
-      <View style={[styles.modalBackdrop, { paddingBottom: kb }]}>
-        <View style={styles.modalSheet}>
+      {/* Tapping the dimmed area outside the sheet dismisses it; a tap on the sheet itself does not. */}
+      <Pressable style={[styles.modalBackdrop, { paddingBottom: kb }]} onPress={onClose}>
+        <Pressable style={styles.modalSheet} onPress={() => {}}>
           <View style={styles.modalHeader}>
             <View style={styles.modalTitleRow}>
               <Text style={styles.modalTitle}>Set Part Count</Text>
@@ -625,8 +636,8 @@ function SiloSetCountModal({ capacity, current, onSet, onClose }: {
             <Button label="Cancel" variant="secondary" onPress={onClose} style={styles.setPosBtn} />
             <Button label="Set count" disabled={!valid} onPress={submit} style={styles.setPosBtn} />
           </View>
-        </View>
-      </View>
+        </Pressable>
+      </Pressable>
     </Modal>
   );
 }
@@ -667,7 +678,12 @@ function SiloControls({ device, axis }: { device: AuxDeviceState; axis: AuxAxisC
         right={
           <View style={styles.siloRight}>
             {reported && (
-              <StatusPill label={homed ? "Homed" : "Not homed"} tone={homed ? "success" : "warning"} dot />
+              // Home / Refill clear the homed flag, run the lift, then re-home on completion — so the
+              // axis reads "not homed" mid-move. Show "Homing…" during that active re-home instead of a
+              // misleading "Not homed" flash.
+              axis.active && !homed
+                ? <StatusPill label="Homing…" tone="accent" dot />
+                : <StatusPill label={homed ? "Homed" : "Not homed"} tone={homed ? "success" : "warning"} dot />
             )}
             <Button
               label="Set count"
@@ -707,7 +723,7 @@ function SiloControls({ device, axis }: { device: AuxDeviceState; axis: AuxAxisC
         <Text style={styles.needsConfig} numberOfLines={2}>
           Set the part pitch, capacity and mm per rev in configuration (gear icon) before homing.
         </Text>
-      ) : reported && !homed ? (
+      ) : reported && !homed && !axis.active ? (
         <Text style={styles.needsConfig} numberOfLines={2}>Home the silo before presenting a part.</Text>
       ) : null}
       {countModal && (
@@ -990,8 +1006,9 @@ function AuxDeviceDetail({ device, isWide }: { device: AuxDeviceState; isWide: b
 
 // ── Page ──────────────────────────────────────────────────────────────────────
 
-export default function AuxPage() {
-  const { deviceId } = useLocalSearchParams<{ deviceId?: string }>();
+export default function AuxPage({ embedded, deviceId: deviceIdProp }: { embedded?: boolean; deviceId?: string } = {}) {
+  const params = useLocalSearchParams<{ deviceId?: string }>();
+  const deviceId = deviceIdProp ?? params.deviceId;
   const [auxDevices, setAuxDevices] = useState<AuxDeviceState[]>([]);
   const isWide = useIsWide();
 
@@ -1010,10 +1027,12 @@ export default function AuxPage() {
 
   return (
     <View style={{ flex: 1, backgroundColor: colors.background }}>
-      <PageHeader
-        title={device ? device.deviceName : "Aux Stepper"}
-        subtitle={device ? "External stepper driver" : "Device not found"}
-      />
+      {!embedded && (
+        <PageHeader
+          title={device ? device.deviceName : "Aux Stepper"}
+          subtitle={device ? "External stepper driver" : "Device not found"}
+        />
+      )}
       <Screen>
         {device ? (
           <>

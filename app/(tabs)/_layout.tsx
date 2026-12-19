@@ -72,6 +72,36 @@ function usePreventBackExit() {
   }, []);
 }
 
+// A tab whose stack is currently showing one of these should NOT be reset to its index on a tab
+// press — the user is mid-edit (a program / CNC / vision editor) or stepping through a teach wizard,
+// and jumping to the index would throw that away. Matches "editing a program or inside a wizard".
+function isProtectedRoute(name: string): boolean {
+  return /builder|teach/i.test(name) || name === "vision-editor";
+}
+
+/** The name of the screen a tab's nested stack is currently showing (its index when never visited). */
+function tabTopRoute(navigation: any, tabName: string): string {
+  const nested = navigation.getState?.()?.routes?.find((r: any) => r.name === tabName)?.state;
+  if (!nested?.routes?.length) return "index";
+  const idx = typeof nested.index === "number" ? nested.index : nested.routes.length - 1;
+  return nested.routes[idx]?.name ?? "index";
+}
+
+// Tapping a tab always lands on that tab's main index page — resetting any deeper stack — EXCEPT
+// when the tab holds a program/vision/CNC editor or a step-by-step teach wizard, which is preserved
+// so the tab tap doesn't discard in-progress work. Applies to both the bottom bar and the NavRail
+// (both emit tabPress before navigating).
+const tabResetListeners = ({ navigation, route }: any) => ({
+  tabPress: (e: any) => {
+    e.preventDefault();
+    if (isProtectedRoute(tabTopRoute(navigation, route.name))) {
+      navigation.navigate(route.name); // switch to / stay on the tab, keeping its editor or wizard
+    } else {
+      navigation.navigate(route.name, { screen: "index" }); // pop back to the tab's main page
+    }
+  },
+});
+
 export function TabLayout() {
   const insets = useSafeAreaInsets();
   const isWide = useIsWide();
@@ -116,11 +146,11 @@ export function TabLayout() {
         },
       })}
     >
-      <Tabs.Screen name="robot"   options={{ title: "Robot" }} />
-      <Tabs.Screen name="program" options={{ title: "Program" }} />
-      <Tabs.Screen name="control" options={{ title: "Control" }} />
-      <Tabs.Screen name="io"      options={{ title: "I/O" }} />
-      <Tabs.Screen name="space"   options={{ title: "Space" }} />
+      <Tabs.Screen name="robot"   options={{ title: "Robot" }}   listeners={tabResetListeners} />
+      <Tabs.Screen name="program" options={{ title: "Program" }} listeners={tabResetListeners} />
+      <Tabs.Screen name="control" options={{ title: "Control" }} listeners={tabResetListeners} />
+      <Tabs.Screen name="io"      options={{ title: "I/O" }}     listeners={tabResetListeners} />
+      <Tabs.Screen name="space"   options={{ title: "Space" }}   listeners={tabResetListeners} />
     </Tabs>
   );
 }

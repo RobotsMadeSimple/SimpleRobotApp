@@ -8,7 +8,6 @@ import {
   PageHeader,
   radii,
   RadioRow,
-  Screen,
   shadows,
   spacing,
   type,
@@ -21,7 +20,7 @@ import {
   SectionHeading,
   TeachButton,
 } from "@/src/components/space/EditorCard";
-import { pointIdsByName, spaceSets, SpacePreview3D, stackSet, UNLIMITED_STACK_PREVIEW } from "@/src/components/space/space3d";
+import { pointIdsByName, spaceSets, SpaceEditLayout, SpacePreview3D, stackSet, UNLIMITED_STACK_PREVIEW } from "@/src/components/space/space3d";
 import type { Cell3DPreview } from "@/src/components/ui/cell3d/bridge";
 import { RobotStack } from "@/src/models/robotModels";
 import { useGrids, usePoints, useStacks } from "@/src/providers/RobotProvider";
@@ -208,7 +207,8 @@ export default function StackEditPage() {
         }
       />
 
-      <Screen>
+      <SpaceEditLayout
+        form={<View style={s.stack}>
         {(() => {
           // The whole stack setup lives in one card: plain field labels and hairline dividers.
           const identity = (
@@ -291,13 +291,17 @@ export default function StackEditPage() {
               left={[identity, maxCount]}
               right={[offset]}
               stacked={[identity, offset, maxCount]}
+              vertical
             />
           );
         })()}
-        {/* The positions this stack steps through, live as the fields change. */}
-        <SpacePreview3D preview={preview} sets={otherSets} hint={previewHint} pointIds={basePointIds} highlight={pick.highlight} onPick={pick.onPick} />
-        <ArrayCellSheet cell={pick.cell} onClose={pick.close} draft={cellDraft} />
-      </Screen>
+        </View>}
+        // The positions this stack steps through, live as the fields change.
+        viewer={fill => (
+          <SpacePreview3D preview={preview} sets={otherSets} hint={previewHint} pointIds={basePointIds} highlight={pick.highlight} onPick={pick.onPick} collapsible={false} fill={fill} />
+        )}
+      />
+      <ArrayCellSheet cell={pick.cell} onClose={pick.close} draft={cellDraft} />
 
       {/* ── Base point picker ── */}
       <Modal
@@ -347,6 +351,12 @@ export default function StackEditPage() {
 
 const s = StyleSheet.create({
   page: { flex: 1, backgroundColor: colors.background },
+
+  // Wide: fields column + larger 3D viewer column; narrow: stacked.
+  row:       { flexDirection: "row", gap: spacing.lg, alignItems: "flex-start" },
+  stack:     { gap: spacing.md },
+  fieldsCol: { width: 420, gap: spacing.md },
+  viewerCol: { flex: 1, minWidth: 0 },
 
   // Stacks use accents.purple for their primary action, unlike the default
   // kit Button primary (accent blue), to match the app-wide Stacks color coding.

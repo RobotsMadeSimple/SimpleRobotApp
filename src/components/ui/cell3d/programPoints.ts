@@ -43,6 +43,50 @@ export function programPointIds(
 }
 
 /**
+ * A human label for a move step's target — for the monitor's POINT readout. Covers the targets the
+ * controller's own `currentPointName` leaves blank: grid cells (grid name + the live row/col or
+ * index), stack slots (stack name + the live index) and points-variable elements. `resolved` carries
+ * the live index values the controller evaluated this tick (expression-driven moves, e.g. a loop
+ * counter); when absent the step's literal indices are used. Returns null for a non-move / relative
+ * move. Generic wording only — no project-specific text (it names whatever the grid/stack is called).
+ */
+export function describeMoveTarget(
+  step: ProgramStep | undefined,
+  grids: Grid[],
+  stacks: RobotStack[],
+  points: Point[],
+  resolved?: { row?: number; col?: number; idx?: number } | null,
+): string | null {
+  if (!step) return null;
+  const num = (v: unknown, d: number) => (typeof v === "number" && Number.isFinite(v) ? v : d);
+
+  if (step.gridPoint) {
+    const gp = step.gridPoint;
+    const name = grids.find(g => g.id === gp.gridId)?.name || "Grid";
+    if (gp.useGridIndex) {
+      return `${name} · index ${resolved?.idx ?? num(gp.gridIndex, 0)}`;
+    }
+    const row = resolved?.row ?? num(gp.rowIndex, 0);
+    const col = resolved?.col ?? num(gp.colIndex, 0);
+    return `${name} · row ${row}, col ${col}`;
+  }
+
+  if (step.stackPoint) {
+    const sp = step.stackPoint;
+    const name = stacks.find(s => s.id === sp.stackId)?.name || "Stack";
+    return `${name} · index ${resolved?.idx ?? num(sp.index, 0)}`;
+  }
+
+  if (step.varPointName) return `$${step.varPointName}[${step.varPointIndex ?? "0"}]`;
+  if (step.pointNameExpr) return step.pointNameExpr;
+
+  // Named point — a bonus for older controllers that don't report currentPointName; the live
+  // controller value is preferred by the caller when it has one.
+  const named = step.pointId ? (points.find(p => p.id === step.pointId)?.name ?? step.pointName) : step.pointName;
+  return named || null;
+}
+
+/**
  * The saved point the robot is heading for while it moves: the running move step's point when it
  * names one, else a point within 0.5 mm of the reported target. Null when idle or unknown.
  */

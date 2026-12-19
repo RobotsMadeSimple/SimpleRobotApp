@@ -33,6 +33,12 @@ import { DEFAULT_PHONE_DEVICE_NAME } from "./providerUtil";
 // A device is provided by ONE assigned phone. Until THIS phone is assigned, the only control shown is
 // an "Assign this phone" button — so the setup phone can't accidentally become the stream source.
 
+/** Only a phone can be a device's camera & sensor source. A browser (web / desktop) still sees the live
+ *  feed and values and can change every setting — it just can't be assigned as the phone. */
+const CAN_PROVIDE = Platform.OS !== "web";
+const WEB_ASSIGN_NOTE =
+  "To link a phone, open Simple Robot on it and assign it from this page there. You can still change the settings here.";
+
 /** Compact display of a channel value: integers as-is, else 3 decimals. */
 const fmtVal = (v: number) => (Number.isInteger(v) ? String(v) : v.toFixed(3));
 
@@ -87,8 +93,12 @@ function CompactRow({ label, hint, children }: { label: string; hint?: string; c
  * the provider and turns the camera on as soon as the screen mounts.
  */
 export function PhoneProvider({
-  deviceId, deviceName, autostart = false,
-}: { deviceId?: string; deviceName?: string; autostart?: boolean }) {
+  deviceId, deviceName, autostart = false, embedded = false,
+}: {
+  deviceId?: string; deviceName?: string; autostart?: boolean;
+  /** Shown in the I/O page's right-hand column: no page header, and Back isn't taken over. */
+  embedded?: boolean;
+}) {
   const connected = useConnected();
   const robot = useSelectedRobot();
   const name = deviceName || DEFAULT_PHONE_DEVICE_NAME;
@@ -150,9 +160,10 @@ export function PhoneProvider({
   // launch, so there's often no I/O page under it and a plain "go back" would leave the I/O tab.
   const backToIo = useCallback(() => router.dismissTo("/io"), []);
   useFocusEffect(useCallback(() => {
+    if (embedded) return undefined;   // already on the I/O page
     const sub = BackHandler.addEventListener("hardwareBackPress", () => { backToIo(); return true; });
     return () => sub.remove();
-  }, [backToIo]));
+  }, [backToIo, embedded]));
 
   // The preview is a WebView decoding the controller's feed: it holds GPU memory and keeps decoding
   // even when nobody can see it. Only mount it while this screen is focused, the app is in the
@@ -208,12 +219,14 @@ export function PhoneProvider({
 
   return (
     <View style={styles.container}>
-      <NotConnectedOverlay />
-      <PageHeader
-        title={name}
-        subtitle="Stream this phone's camera & sensors to this device"
-        crumbs={crumbs}
-      />
+      {!embedded && <NotConnectedOverlay />}
+      {!embedded && (
+        <PageHeader
+          title={name}
+          subtitle="Stream this phone's camera & sensors to this device"
+          crumbs={crumbs}
+        />
+      )}
       <Screen>
         <DeviceStatusBar status={pill} />
         {!ready ? (
@@ -225,11 +238,17 @@ export function PhoneProvider({
             {!st.assignedHere && !st.assignedPhoneId && (
             <Card style={styles.stack}>
               <Text style={type.body}>No phone is linked to “{name}” yet.</Text>
-              <Text style={type.caption}>
-                Assigning links <Text style={styles.bold}>this</Text> phone as the camera & sensor source for “{name}”.
-                It stays linked to this device until you change it — other phones won&apos;t take it over.
-              </Text>
-              <Button label="Assign this phone" onPress={onAssign} />
+              {CAN_PROVIDE ? (
+                <>
+                  <Text style={type.caption}>
+                    Assigning links <Text style={styles.bold}>this</Text> phone as the camera & sensor source for “{name}”.
+                    It stays linked to this device until you change it — other phones won&apos;t take it over.
+                  </Text>
+                  <Button label="Assign this phone" onPress={onAssign} />
+                </>
+              ) : (
+                <Text style={type.caption}>{WEB_ASSIGN_NOTE}</Text>
+              )}
             </Card>
             )}
 
@@ -401,10 +420,14 @@ export function PhoneProvider({
             <SectionHeader title="Linked phone" />
             <Card style={styles.stack}>
               <Text style={type.body}>Provided by {st.assignedPhoneName || "another phone"}.</Text>
-              <Text style={type.caption}>
-                Assigning moves the camera & sensor source for “{name}” to <Text style={styles.bold}>this</Text> phone.
-              </Text>
-              <Button label="Assign this phone instead" variant="secondary" onPress={onAssign} />
+              {CAN_PROVIDE && (
+                <>
+                  <Text style={type.caption}>
+                    Assigning moves the camera & sensor source for “{name}” to <Text style={styles.bold}>this</Text> phone.
+                  </Text>
+                  <Button label="Assign this phone instead" variant="secondary" onPress={onAssign} />
+                </>
+              )}
             </Card>
             </>}
 
