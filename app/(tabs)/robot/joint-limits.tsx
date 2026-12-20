@@ -15,6 +15,7 @@ import {
   Divider,
   PageHeader,
   Screen,
+  SegmentedControl,
   spacing,
   type,
 } from "@/src/components/ui/kit";
@@ -37,7 +38,7 @@ type JointDef = {
   /** Full title shown on the step and review. */
   title: string;
   unit: string;
-  /** Which jogJ vector component this joint drives. */
+  /** Which jogJ vector component this joint drives (controller joint order: X=J1, Y=J2 radial, Z=J3 vertical, RZ=J4). */
   axis: JogAxis;
   /** RobotStatus field whose live value is captured as min/max. */
   captureField: string;
@@ -48,8 +49,8 @@ type JointDef = {
 
 const ASTRO_JOINTS: JointDef[] = [
   { short: "J1", title: "J1 — Base Rotation", unit: "°",  axis: "x",  captureField: "joint1Angle", minKey: "joint1Min", maxKey: "joint1Max" },
-  { short: "J2", title: "J2 — Radial Reach",  unit: "mm", axis: "z",  captureField: "joint2X",     minKey: "joint2Min", maxKey: "joint2Max" },
-  { short: "J3", title: "J3 — Vertical",      unit: "mm", axis: "y",  captureField: "joint2Z",     minKey: "joint3Min", maxKey: "joint3Max" },
+  { short: "J2", title: "J2 — Radial Reach",  unit: "mm", axis: "y",  captureField: "joint2X",     minKey: "joint2Min", maxKey: "joint2Max" },
+  { short: "J3", title: "J3 — Vertical",      unit: "mm", axis: "z",  captureField: "joint2Z",     minKey: "joint3Min", maxKey: "joint3Max" },
   { short: "J4", title: "J4 — EOAT Rotation", unit: "°",  axis: "rz", captureField: "joint4Angle", minKey: "joint4Min", maxKey: "joint4Max" },
 ];
 
@@ -92,6 +93,8 @@ export default function JointLimitsScreen() {
 
   const [step, setStep] = useState(0);
   const [captures, setCaptures] = useState<Bound[]>(EMPTY);
+  // Joints the user chose to leave unlimited: saved as no min and no max.
+  const [noLimit, setNoLimit] = useState<boolean[]>([false, false, false, false]);
   const [saving, setSaving] = useState(false);
   const savedRef = useRef(false);
   // Set true the moment we disable enforcement so the leave/unmount cleanup always re-enables.
@@ -145,12 +148,16 @@ export default function JointLimitsScreen() {
     robotClient.setRobotConfig({ jointLimitsEnabled: false }).catch(() => {});
     robotClient.getRobotConfig()
       .then(cfg => {
-        setCaptures([
+        const saved: Bound[] = [
           { min: cfg.joint1Min, max: cfg.joint1Max },
           { min: cfg.joint2Min, max: cfg.joint2Max },
           { min: cfg.joint3Min, max: cfg.joint3Max },
           { min: cfg.joint4Min, max: cfg.joint4Max },
-        ]);
+        ];
+        setCaptures(saved);
+        // Once limits have been saved, a joint with neither bound was left unlimited on purpose.
+        const anySaved = saved.some(b => b.min != null || b.max != null);
+        setNoLimit(saved.map(b => anySaved && b.min == null && b.max == null));
       })
       .catch(() => {});
     return () => {
@@ -163,13 +170,13 @@ export default function JointLimitsScreen() {
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   // ── Reachability gate (mirror camera-calibrate): advance only once a joint has both bounds.
-  const jointDone = (k: number) => captures[k]?.min != null && captures[k]?.max != null;
+  const jointDone = (k: number) => noLimit[k] || (captures[k]?.min != null && captures[k]?.max != null);
   let reachable = 0;
   for (let k = 0; k < JOINTS.length; k++) { if (jointDone(k)) reachable = k + 1; else break; }
 
   const goto = (k: number) => { stopJog(); setStep(Math.min(k, reachable)); };
 
-  const captured = captures.some(c => c.min != null || c.max != null);
+  const captured = captures.some(c => c.min != null || c.max != null) || noLimit.some(Boolean);
 
   const leave = (navigate: () => void) => {
     if (savedRef.current || !captured) { navigate(); return; }
@@ -195,8 +202,8 @@ export default function JointLimitsScreen() {
     try {
       const patch: Record<string, number | null | boolean> = { jointLimitsEnabled: true };
       JOINTS.forEach((j, i) => {
-        patch[j.minKey] = captures[i].min;
-        patch[j.maxKey] = captures[i].max;
+        patch[j.minKey] = noLimit[i] ? null : captures[i].min;
+        patch[j.maxKey] = noLimit[i] ? null : captures[i].max;
       });
       await robotClient.setRobotConfig(patch as Parameters<typeof robotClient.setRobotConfig>[0]);
       savedRef.current = true;
@@ -215,6 +222,7 @@ export default function JointLimitsScreen() {
     const joint = JOINTS[step];
     const live = Number((status as unknown as Record<string, number>)[joint.captureField]);
     const bound = captures[step];
+    const free = noLimit[step];
     body = (
       <>
         <Notice tone="warning" title="Soft limits are off">
@@ -228,7 +236,18 @@ export default function JointLimitsScreen() {
             {Number.isFinite(live) ? `${Math.round(live * 10) / 10}` : "—"}
             <Text style={styles.liveUnit}> {joint.unit}</Text>
           </Text>
-          <Text style={styles.hint}>Jog to a mechanical end, then capture it.</Text>
+          <SegmentedControl
+            options={[{ label: "Limited", value: "limited" }, { label: "No limit", value: "free" }]}
+            value={free ? "free" : "limited"}
+            onChange={v => setNoLimit(n => n.map((x, i) => (i === step ? v === "free" : x)))}
+            size="sm"
+            style={styles.limitMode}
+          />
+          <Text style={styles.hint}>
+            {free
+              ? `${joint.short} can move to any position. The controller won't stop it at a limit.`
+              : "Jog to a mechanical end, then capture it."}
+          </Text>
 
           <View style={styles.jogRow}>
             <JogButton
@@ -249,8 +268,9 @@ export default function JointLimitsScreen() {
             />
           </View>
 
-          <Divider />
+          {!free && <Divider />}
 
+          {!free && (
           <View style={styles.captureRow}>
             <View style={styles.captureCell}>
               <Text style={styles.captureLabel}>MIN</Text>
@@ -263,6 +283,7 @@ export default function JointLimitsScreen() {
               <Button label="Set as Max" variant="secondary" size="sm" onPress={() => capture("max")} />
             </View>
           </View>
+          )}
         </Card>
 
         <View style={styles.navRow}>
@@ -283,7 +304,7 @@ export default function JointLimitsScreen() {
     body = (
       <>
         <Notice tone="info" title="Review captured limits">
-          Saving writes all four joint limits and turns soft limits back on.
+          Saving writes all four joint limits and turns soft limits back on. Joints set to No limit are never stopped.
         </Notice>
         <Card style={styles.card}>
           {JOINTS.map((j, i) => (
@@ -291,7 +312,7 @@ export default function JointLimitsScreen() {
               <View style={styles.reviewRow}>
                 <Text style={styles.reviewLabel}>{j.title}</Text>
                 <Text style={styles.reviewValue}>
-                  {fmt(captures[i].min, j.unit)} … {fmt(captures[i].max, j.unit)}
+                  {noLimit[i] ? "No limit" : `${fmt(captures[i].min, j.unit)} … ${fmt(captures[i].max, j.unit)}`}
                 </Text>
               </View>
               {i < JOINTS.length - 1 && <Divider inset />}
@@ -346,6 +367,7 @@ const styles = StyleSheet.create({
   live: { fontSize: 40, fontWeight: "800", color: colors.text, textAlign: "center" },
   liveUnit: { fontSize: 18, fontWeight: "700", color: colors.textMuted },
   hint: { ...type.caption, textAlign: "center" },
+  limitMode: { alignSelf: "stretch" },
   jogRow: { flexDirection: "row", justifyContent: "center", gap: spacing.xl },
   captureRow: { flexDirection: "row", gap: spacing.md },
   captureCell: { flex: 1, alignItems: "center", gap: spacing.xs },
