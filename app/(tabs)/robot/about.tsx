@@ -45,15 +45,13 @@ import { Picker } from "@react-native-picker/picker";
 import { ActivityIndicator, Animated, Image, Modal, Platform, StyleSheet, Text, TouchableOpacity, View } from "react-native";
 import Constants from "expo-constants";
 import * as WebBrowser from "expo-web-browser";
+import { robotImage, robotTypeLabel, ROBOT_TYPES } from "@/src/models/robotTypes";
 
 const CONTROLLER_REPO = "RobotsMadeSimple/SimpleRobotController";
 const APP_REPO        = "RobotsMadeSimple/SimpleRobotApp";
 const APP_APK_ASSET   = "SimpleRobotApp.apk";
 
-const robotImages: Record<string, any> = {
-  ASTRO: require("@/assets/images/ASTRO.png"),
-};
-const defaultRobotImage = require("@/assets/images/no-robot.png");
+
 
 // ── Small building blocks ─────────────────────────────────────────────────────
 
@@ -361,7 +359,11 @@ export default function AboutRobot() {
       </View>
     );
   }
-  const imageSource = robotImages[robot.robotType] ?? defaultRobotImage;
+  // The connection record's robotType can be empty (manual connect) or stale right after a
+  // type change; the live controller type (status.robotType) is authoritative, so prefer it
+  // so the image reflects the real robot right away.
+  const resolvedType = status.robotType || robot.robotType;
+  const imageSource = robotImage(resolvedType);
   const isHoming = status.homingState !== "WaitingForStart";
   const controllerVersion = status.version && status.version !== "0.0.0" ? `v${status.version}` : "—";
   const isLinux = status.isLinux;
@@ -392,7 +394,7 @@ export default function AboutRobot() {
 
   const identityTypeValue = (
     <View style={styles.editableValue}>
-      <Text style={styles.identityValue} numberOfLines={1}>{robot.robotType || "—"}</Text>
+      <Text style={styles.identityValue} numberOfLines={1}>{robotTypeLabel(robot.robotType) || "—"}</Text>
       <TouchableOpacity
         onPress={openEdit}
         style={styles.inlineEditBtn}
@@ -515,7 +517,7 @@ export default function AboutRobot() {
                   <StatusPill label="Up to date" tone="success" icon={<CheckCircle2 size={11} color={colors.success} />} />
                 )}
                 {hasUpdate && <StatusPill label={`v${latestVersion} available`} tone="warning" />}
-                <Text style={styles.rowValue} numberOfLines={1}>{controllerVersion}</Text>
+                <Text style={styles.versionValue} numberOfLines={1}>{controllerVersion}</Text>
               </View>
             }
           />
@@ -569,7 +571,7 @@ export default function AboutRobot() {
                 <StatusPill label="Up to date" tone="success" icon={<CheckCircle2 size={11} color={colors.success} />} />
               )}
               {appHasUpdate && <StatusPill label={`v${appLatestVersion} available`} tone="warning" />}
-              <Text style={styles.rowValue} numberOfLines={1}>v{appVersion}</Text>
+              <Text style={styles.versionValue} numberOfLines={1}>v{appVersion}</Text>
             </View>
           }
         />
@@ -606,7 +608,7 @@ export default function AboutRobot() {
                 <StatusPill label="Up to date" tone="success" icon={<CheckCircle2 size={11} color={colors.success} />} />
               )}
               {electronHasUpdate && <StatusPill label={`v${electronLatestVersion} available`} tone="warning" />}
-              <Text style={styles.rowValue} numberOfLines={1}>
+              <Text style={styles.versionValue} numberOfLines={1}>
                 {electronVersion ? `v${electronVersion}` : "—"}
               </Text>
             </View>
@@ -771,8 +773,7 @@ export default function AboutRobot() {
               <Text style={styles.editLabel}>Robot Type</Text>
               <View style={styles.pickerWrapper}>
                 <Picker selectedValue={editType} onValueChange={setEditType} style={styles.picker} dropdownIconColor={colors.textMuted}>
-                  <Picker.Item label="ASTRO"      value="ASTRO" />
-                  <Picker.Item label="4-Axis CNC" value="CNC4Axis" />
+                  {ROBOT_TYPES.map(t => <Picker.Item key={t.value} label={t.label} value={t.value} />)}
                 </Picker>
               </View>
               <View style={styles.modalButtons}>
@@ -811,9 +812,9 @@ const styles = StyleSheet.create({
   heroRowWide:   { flexDirection: "row", alignItems: "center", gap: spacing.lg },
   heroColNarrow: { alignItems: "center", gap: spacing.md },
 
-  heroImageWrapperWide:   { width: 168, height: 168, borderRadius: radii.xl, backgroundColor: colors.surfaceMuted, justifyContent: "center", alignItems: "center" },
+  heroImageWrapperWide:   { width: 168, height: 168, justifyContent: "center", alignItems: "center" },
   heroImageWide:          { width: 148, height: 148 },
-  heroImageWrapperNarrow: { width: 128, height: 128, borderRadius: radii.xl, backgroundColor: colors.surfaceMuted, justifyContent: "center", alignItems: "center" },
+  heroImageWrapperNarrow: { width: 128, height: 128, justifyContent: "center", alignItems: "center" },
   heroImageNarrow:        { width: 112, height: 112 },
 
   identityFieldsColWide:   { flex: 1 },
@@ -844,7 +845,10 @@ const styles = StyleSheet.create({
   rowValue: { ...type.body, color: colors.textMuted, maxWidth: "45%", textAlign: "right" },
 
   multiDot:     { flexDirection: "row", gap: spacing.sm },
-  versionRight: { flexDirection: "row", alignItems: "center", gap: spacing.sm },
+  versionRight: { flexDirection: "row", alignItems: "center", gap: spacing.sm, flexShrink: 1, minWidth: 0 },
+  // No percentage maxWidth here: inside versionRight (sized by its content) Android resolved
+  // "45%" against a zero first-pass width and cut the version to "v…" until a re-render.
+  versionValue: { ...type.body, color: colors.textMuted, flexShrink: 0 },
 
   cardActionBtn:          { paddingVertical: spacing.sm + 5, borderRadius: 0 },
   cardActionTextDisabled: { color: colors.textFaint },

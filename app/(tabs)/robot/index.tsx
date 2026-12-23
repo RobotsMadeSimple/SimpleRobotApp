@@ -1,6 +1,7 @@
 import { RobotCard } from "@/src/components/ui/RobotCards";
 import {
   Button,
+  buttonTextColor,
   Card,
   colors,
   Divider,
@@ -15,65 +16,75 @@ import {
   StatTile,
   type,
 } from "@/src/components/ui/kit";
-import { useIsWide } from "@/src/components/ui/responsive";
-import { setSelectedRobot } from "@/src/connections/robotState";
+import { usePaneLayout } from "@/src/components/ui/responsive";
+import { RobotInfo } from "@/src/models/robotModels";
 import { useRobots, useSelectedRobot } from "@/src/providers/RobotProvider";
-import { robotClient } from "@/src/services/RobotConnectService";
-import AsyncStorage from "@react-native-async-storage/async-storage";
-import { Redirect, router } from "expo-router";
-import { ArrowRight, Clock, Radar, Wifi, WifiOff } from "lucide-react-native";
-import { useEffect, useState } from "react";
-import { ActivityIndicator, StyleSheet, Text, TouchableOpacity, View } from "react-native";
-
-const LAST_IP_KEY = "lastManualIp";
+import { addressesOf, isSaved, manualRobot, parseManualAddress, robotKey, sameRobot, removeRecent, toggleSaved, useConnectionStore } from "@/src/services/connectionStore";
+import { connectToRobot } from "@/src/services/robotConnect";
+import { ChevronDown, ChevronUp, Clock, QrCode, Radar, Star, Wifi, WifiOff, X } from "lucide-react-native";
+import { router } from "expo-router";
+import { useState } from "react";
+import { ActivityIndicator, Pressable, StyleSheet, Text, TouchableOpacity, View } from "react-native";
+import ConnectedRobot from "./connected-robot";
 
 export default function Robot() {
   const robots        = useRobots();
   const selectedRobot = useSelectedRobot();
+  const { recents, saved } = useConnectionStore();
   const [manualIp, setManualIp] = useState("");
-  const [lastIp,   setLastIp]   = useState<string | null>(null);
-
-  useEffect(() => {
-    AsyncStorage.getItem(LAST_IP_KEY).then(v => { if (v) setLastIp(v); }).catch(() => {});
-  }, []);
+  const [showRecent, setShowRecent] = useState(false);
+  // The recent row whose other addresses are expanded (by robot key).
+  const [openAddrs, setOpenAddrs] = useState<string | null>(null);
 
   // Hooks must run unconditionally every render, so this is read before the
   // early Redirect below even though only the non-redirect branch needs it.
-  const isWide = useIsWide();
+  // Two columns only at desktop (≥1100); below that the NavRail sidebar is
+  // already up, so a fixed 360px left column would squeeze the discovered-robots
+  // list and truncate its cards — keep it single-column instead.
+  const twoCol = usePaneLayout() === "desktop";
 
+  // Render the connected dashboard in place at the tab's root route rather than
+  // redirecting to a separate screen. Redirecting (a replace) used to push the
+  // `index` route then replace it with `connected-robot`, so re-tapping the
+  // already-focused Robot tab (which resets to the initial route `index`) stacked
+  // a duplicate `connected-robot` entry and made Back appear to re-open About.
+  // Keeping the dashboard on `index` keeps the initial route stable and never
+  // leaves the tab blank on disconnect.
   if (selectedRobot) {
-    return <Redirect href="/robot/connected-robot" />;
+    return <ConnectedRobot />;
   }
 
-  function connectTo(ip: string) {
-    // Connections always go out on port 9000 (below) — strip a typed
-    // trailing ":<port>" so e.g. "192.168.1.50:9000" still resolves.
-    const trimmed = ip.trim().replace(/:\d+$/, "");
-    if (!trimmed) return;
-    AsyncStorage.setItem(LAST_IP_KEY, trimmed).catch(() => {});
-    setLastIp(trimmed);
-    const robot = {
-      robotName:       "Manual",
-      robotType:       "",
-      ipAddress:       trimmed,
-      port:            9000,
-      serialNumber:    "",
-      controlEndpoint: "control",
-    };
-    setSelectedRobot(robot);
-    robotClient.connectTo(robot);
-    router.replace(`/robot/connected-robot`);
+  // A remembered robot connects on the best of all its known addresses; `exact` uses just this one.
+  // No navigation needed — selecting a robot flips this screen to the connected dashboard in place
+  // (see the selectedRobot branch above).
+  function connectRobot(robot: RobotInfo, exact = false) {
+    connectToRobot(robot, { exact });
   }
 
   function connectManual() {
-    connectTo(manualIp);
+    // "host" connects on port 9000; "host:port" (e.g. localhost:9300) on that port.
+    const addr = parseManualAddress(manualIp);
+    if (!addr) return;
+    connectRobot(manualRobot(addr.host, addr.port), true);
   }
+
+  // The address a recent row shows: where discovery sees the robot now, else the one last used.
+  const shownAddress = (r: RobotInfo) => {
+    const live = robots.find(d => sameRobot(d, r));
+    return live ? { ip: live.ipAddress, port: live.port } : { ip: r.ipAddress, port: r.port };
+  };
+
+  const uniqueRobots = robots.filter((r, i) => robots.findIndex(o => sameRobot(o, r)) === i);
+
+  // Label for a recent/saved entry: a learned robot name, else the raw address.
+  const entryTitle = (r: RobotInfo) =>
+    r.robotName && r.robotName !== "Manual" ? r.robotName : r.ipAddress;
 
   const manualSection = (
     <>
       <SectionHeader
         title="Manual Connection"
-        right={<InfoTip text="Type just the robot's IP address — the app always connects on port 9000, so there's no need to include it." />}
+        right={<InfoTip text="Type the robot's IP address. The app connects on port 9000 unless you add another one, like 192.168.1.50:9300 or localhost:9300." />}
       />
       <Card>
         <View style={styles.inputRow}>
@@ -94,14 +105,86 @@ export default function Robot() {
           <Button label="Connect" size="sm" onPress={connectManual} disabled={!manualIp.trim()} />
         </View>
 
-        {lastIp && (
+        <Button
+          label="Scan station tag"
+          variant="secondary"
+          size="sm"
+          icon={<QrCode size={16} color={buttonTextColor("secondary")} />}
+          onPress={() => router.navigate("/robot/scan-station")}
+          style={styles.scanBtn}
+        />
+
+        {recents.length > 0 && (
           <>
             <Divider style={styles.lastIpDivider} />
-            <TouchableOpacity style={styles.lastIpRow} onPress={() => connectTo(lastIp)} activeOpacity={0.7}>
-              <Clock size={13} color={colors.textFaint} />
-              <Text style={styles.lastIpText} numberOfLines={1}>{lastIp}</Text>
-              <ArrowRight size={13} color={colors.accent} />
+            {/* Clickable "last connection" row that expands the full recent history. */}
+            <TouchableOpacity style={styles.recentHeader} onPress={() => setShowRecent(v => !v)} activeOpacity={0.7}>
+              <Clock size={14} color={colors.textFaint} />
+              <Text style={styles.recentHeaderText} numberOfLines={1}>
+                Recent connections ({recents.length})
+              </Text>
+              <Text style={styles.recentToggle}>{showRecent ? "Hide" : "Show recent"}</Text>
+              {showRecent
+                ? <ChevronUp   size={16} color={colors.textFaint} />
+                : <ChevronDown size={16} color={colors.textFaint} />}
             </TouchableOpacity>
+
+            {showRecent && (
+              <View style={styles.recentList}>
+                {recents.map(r => {
+                  // One row per robot; its other addresses expand underneath.
+                  const key = robotKey(r);
+                  const shown = shownAddress(r);
+                  const others = addressesOf(r).filter(a => a.ip !== shown.ip || a.port !== shown.port);
+                  const open = openAddrs === key && others.length > 0;
+                  return (
+                    <View key={key}>
+                      <View style={styles.recentRow}>
+                        <TouchableOpacity style={styles.recentConnect} onPress={() => connectRobot(r)} activeOpacity={0.7}>
+                          <Text style={styles.recentName} numberOfLines={1}>{entryTitle(r)}</Text>
+                          <Text style={styles.recentSub} numberOfLines={1}>
+                            {r.robotType ? `${r.robotType} · ` : ""}{shown.ip}:{shown.port}
+                          </Text>
+                        </TouchableOpacity>
+                        {others.length > 0 && (
+                          <Pressable
+                            onPress={() => setOpenAddrs(open ? null : key)}
+                            hitSlop={8}
+                            style={styles.moreChip}
+                            accessibilityLabel={open ? "Hide other addresses" : "Show other addresses"}
+                          >
+                            <Text style={styles.moreChipText}>+{others.length}</Text>
+                            {open
+                              ? <ChevronUp   size={12} color={colors.textFaint} />
+                              : <ChevronDown size={12} color={colors.textFaint} />}
+                          </Pressable>
+                        )}
+                        <Pressable onPress={() => toggleSaved(r)} hitSlop={8} style={styles.recentIcon} accessibilityLabel={isSaved(r) ? "Unsave robot" : "Save robot"}>
+                          {/* key flips with saved-state so the SVG remounts — react-native-svg
+                              otherwise keeps the old fill on an in-place color-only prop change
+                              (lucide builds its paths keyless), leaving the star stale on native. */}
+                          <Star key={isSaved(r) ? "on" : "off"} size={16} color={isSaved(r) ? colors.warning : colors.textFaint} fill={isSaved(r) ? colors.warning : "transparent"} />
+                        </Pressable>
+                        <Pressable onPress={() => removeRecent(r)} hitSlop={8} style={styles.recentIcon} accessibilityLabel="Remove from recent">
+                          <X size={16} color={colors.textFaint} />
+                        </Pressable>
+                      </View>
+                      {open && others.map(a => (
+                        <TouchableOpacity
+                          key={`${a.ip}:${a.port}`}
+                          style={styles.addrRow}
+                          onPress={() => connectRobot({ ...r, ipAddress: a.ip, port: a.port }, true)}
+                          activeOpacity={0.7}
+                        >
+                          <Text style={styles.recentSub} numberOfLines={1}>{a.ip}:{a.port}</Text>
+                          <Text style={styles.addrConnect}>Connect</Text>
+                        </TouchableOpacity>
+                      ))}
+                    </View>
+                  );
+                })}
+              </View>
+            )}
           </>
         )}
       </Card>
@@ -109,20 +192,49 @@ export default function Robot() {
       <View style={styles.statRow}>
         <StatTile
           label="Robots Found"
-          value={robots.length}
+          value={uniqueRobots.length}
           icon={Radar}
           style={styles.statTile}
         />
         <StatTile
-          label="Last Manual IP"
-          value={lastIp ?? "None"}
-          icon={Clock}
-          mono={!!lastIp}
+          label="Saved"
+          value={saved.length}
+          icon={Star}
           style={styles.statTile}
         />
       </View>
     </>
   );
+
+  // Dedupe: a saved robot that's also being discovered shows under "Discovered", so here we only
+  // list saved robots that aren't currently on the network — the reason the Saved list exists
+  // (reconnect to something you can't see right now). Matched by serial too, so a robot saved
+  // under its Tailscale address is hidden while it is discovered on the LAN.
+  const savedOffline = saved.filter(s => !robots.some(d => sameRobot(d, s)));
+
+  // Starred (saved) robots sort to the top of the discovered list, then alphabetically. One row per
+  // robot even if discovery reports it more than once (on several addresses).
+  const robotLabel = (r: typeof robots[number]) =>
+    (r.robotName && r.robotName !== "Manual" ? r.robotName : r.ipAddress) ?? "";
+  const sortedRobots = [...uniqueRobots].sort((a, b) => {
+    const sa = isSaved(a) ? 0 : 1;
+    const sb = isSaved(b) ? 0 : 1;
+    if (sa !== sb) return sa - sb;
+    return robotLabel(a).localeCompare(robotLabel(b));
+  });
+
+  const savedSection = savedOffline.length > 0 ? (
+    <>
+      <SectionHeader
+        title="Saved (offline)"
+        icon={Star}
+        right={<InfoTip text="Starred robots that aren't on the network right now — reconnect on any address they were reached on. Saved robots that are currently discovered appear under Discovered (with a filled star). Tap a star to remove one." />}
+      />
+      <View>
+        {savedOffline.map(r => <RobotCard key={robotKey(r)} robot={r} />)}
+      </View>
+    </>
+  ) : null;
 
   const discoveredSection = (
     <>
@@ -145,8 +257,8 @@ export default function Robot() {
         />
       ) : (
         <View>
-          {robots.map((r) => (
-            <RobotCard key={r.serialNumber || r.ipAddress} robot={r} />
+          {sortedRobots.map((r) => (
+            <RobotCard key={robotKey(r)} robot={r} />
           ))}
         </View>
       )}
@@ -157,14 +269,15 @@ export default function Robot() {
     <View style={{ flex: 1, backgroundColor: colors.background }}>
       <PageHeader title="Robot" subtitle="Discover and connect to robots on your network" />
       <Screen>
-        {isWide ? (
+        {twoCol ? (
           <View style={styles.wideRow}>
-            <View style={styles.wideLeftCol}>{manualSection}</View>
+            <View style={styles.wideLeftCol}>{manualSection}{savedSection}</View>
             <View style={styles.wideRightCol}>{discoveredSection}</View>
           </View>
         ) : (
           <>
             {manualSection}
+            {savedSection && <View style={styles.narrowGap}>{savedSection}</View>}
             <View style={styles.narrowGap}>{discoveredSection}</View>
           </>
         )}
@@ -177,19 +290,83 @@ const styles = StyleSheet.create({
   inputRow: { flexDirection: "row", alignItems: "center", gap: spacing.sm + 2 },
   input:    { flex: 1 },
 
+  scanBtn: { marginTop: spacing.sm },
+
   lastIpDivider: { marginTop: spacing.sm, marginBottom: 2 },
-  lastIpRow: {
+  recentHeader: {
     flexDirection: "row",
     alignItems: "center",
     gap: spacing.sm,
     paddingVertical: spacing.sm,
     paddingHorizontal: 2,
   },
-  lastIpText: {
+  recentHeaderText: {
     flex: 1,
     ...type.body,
     color: colors.textSecondary,
     fontWeight: "500",
+  },
+  recentToggle: {
+    ...type.caption,
+    color: colors.accent,
+    fontWeight: "600",
+  },
+  recentList: {
+    marginTop: 2,
+    gap: 2,
+  },
+  recentRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: spacing.sm,
+    paddingVertical: spacing.xs + 2,
+    paddingHorizontal: 2,
+  },
+  recentConnect: {
+    flex: 1,
+    minWidth: 0,
+  },
+  recentName: {
+    ...type.body,
+    color: colors.text,
+    fontWeight: "500",
+  },
+  recentSub: {
+    ...type.mono,
+    fontSize: 12,
+    color: colors.textFaint,
+    marginTop: 1,
+  },
+  recentIcon: {
+    padding: 2,
+  },
+  moreChip: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 2,
+    paddingHorizontal: 6,
+    paddingVertical: 2,
+    borderRadius: 999,
+    backgroundColor: colors.surface,
+  },
+  moreChipText: {
+    ...type.caption,
+    color: colors.textFaint,
+    fontWeight: "600",
+  },
+  addrRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: spacing.sm,
+    paddingVertical: spacing.xs,
+    paddingLeft: spacing.md,
+    paddingRight: 2,
+  },
+  addrConnect: {
+    ...type.caption,
+    color: colors.accent,
+    fontWeight: "600",
+    marginLeft: "auto",
   },
 
   statRow:  { flexDirection: "row", gap: spacing.md },

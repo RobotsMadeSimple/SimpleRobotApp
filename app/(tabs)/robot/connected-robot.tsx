@@ -1,15 +1,18 @@
-import { useIsWide, useWideContent } from "@/src/components/ui/responsive";
+import { usePaneLayout, useWideContent } from "@/src/components/ui/responsive";
 import { setSelectedRobot } from "@/src/connections/robotState";
 import { useRobots, useRobotStatus, useSelectedRobot } from "@/src/providers/RobotProvider";
 import { robotClient } from "@/src/services/RobotConnectService";
 import { router } from "expo-router";
 import {
   ArrowLeftRight,
+  Bell,
   CheckCircle2,
+  FileArchive,
   CodeXml,
   Gamepad2,
   Info,
   Move3d,
+  QrCode,
   Settings2,
   Wifi,
   WifiOff,
@@ -26,6 +29,7 @@ import {
   SectionHeader,
   spacing,
   StatTile,
+  StatusPill,
   type,
 } from "@/src/components/ui/kit";
 import {
@@ -35,12 +39,8 @@ import {
   Text,
   View,
 } from "react-native";
+import { robotImage, robotTypeLabel } from "@/src/models/robotTypes";
 
-const robotImages: Record<string, any> = {
-  ASTRO: require("@/assets/images/ASTRO.png"),
-};
-
-const defaultRobotImage = require("@/assets/images/no-robot.png");
 
 function changeRobot() {
   robotClient.disconnect();
@@ -50,7 +50,7 @@ function changeRobot() {
 
 const MENU_ITEMS = [
   {
-    label: "Monitor Program",
+    label: "Program",
     description: "View and manage running programs",
     icon: CodeXml,
     tileColor: "#eff6ff",
@@ -58,7 +58,7 @@ const MENU_ITEMS = [
     onPress: () => router.navigate("/program"),
   },
   {
-    label: "Jog and Teach",
+    label: "Control",
     description: "Manually move the robot and save points",
     icon: Gamepad2,
     tileColor: "#f0fdf4",
@@ -66,7 +66,7 @@ const MENU_ITEMS = [
     onPress: () => router.navigate("/control"),
   },
   {
-    label: "Inputs and Outputs",
+    label: "I/O",
     description: "Monitor and control digital I/O",
     icon: ArrowLeftRight,
     tileColor: "#fff7ed",
@@ -74,7 +74,7 @@ const MENU_ITEMS = [
     onPress: () => router.navigate("/io"),
   },
   {
-    label: "Points, Tools & Locals",
+    label: "Space",
     description: "Manage saved positions and tool frames",
     icon: Move3d,
     tileColor: "#f5f3ff",
@@ -88,6 +88,31 @@ const MENU_ITEMS = [
     tileColor: "#fdf4ff",
     iconColor: "#9333ea",
     onPress: () => router.navigate("/robot/config"),
+  },
+  {
+    label: "Alarms",
+    description: "Active alarms and history, with what to do",
+    icon: Bell,
+    tileColor: colors.dangerSoft,
+    iconColor: colors.danger,
+    onPress: () => router.navigate("/robot/alarms"),
+    badge: "alarms" as const,
+  },
+  {
+    label: "Backup & Restore",
+    description: "Save or restore everything on this controller",
+    icon: FileArchive,
+    tileColor: accents.cyanSoft,
+    iconColor: accents.cyan,
+    onPress: () => router.navigate("/robot/backup"),
+  },
+  {
+    label: "Station Tag",
+    description: "Make an NFC tag / QR code for this controller",
+    icon: QrCode,
+    tileColor: "#eef2ff",
+    iconColor: "#4f46e5",
+    onPress: () => router.navigate("/robot/create-station"),
   },
   {
     label: "About Robot",
@@ -106,7 +131,10 @@ export default function ConnectedRobot() {
   // Two-pane (wide) layout below — Screen only handles the single-column
   // gutter, so this screen keeps its own useWideContent/useIsWide per the kit README.
   const wideContent = useWideContent();
-  const isWide = useIsWide();
+  // Two columns only at the desktop tier (≥1100). Between 660–1100 the NavRail
+  // sidebar is already present, so a fixed 360px left column leaves the nav list
+  // too narrow and its titles truncate — stay single-column there instead.
+  const twoCol = usePaneLayout() === "desktop";
 
   const robot =
     robots.find((r) => r.serialNumber === selectedRobot?.serialNumber) ??
@@ -124,17 +152,19 @@ export default function ConnectedRobot() {
     );
   }
 
-  const imageSource = robotImages[robot.robotType] ?? defaultRobotImage;
+  // Prefer the live controller type (status) over the possibly-empty/stale connection record
+  // so the image matches the real robot immediately (manual connect, or a just-changed type).
+  const imageSource = robotImage(status.robotType || robot.robotType);
 
   const infoSection = (
     <>
       <SectionHeader title="Connected Robot" />
       <Card padded={false}>
-        <View style={[styles.robotRow, isWide && styles.robotRowWide]}>
-          <View style={[styles.imageWrapper, isWide && styles.imageWrapperWide]}>
+        <View style={[styles.robotRow, twoCol && styles.robotRowWide]}>
+          <View style={[styles.imageWrapper, twoCol && styles.imageWrapperWide]}>
             <Image
               source={imageSource}
-              style={[styles.robotImage, isWide && styles.robotImageWide]}
+              style={[styles.robotImage, twoCol && styles.robotImageWide]}
               resizeMode="contain"
             />
           </View>
@@ -143,7 +173,7 @@ export default function ConnectedRobot() {
             <Text style={styles.robotName} numberOfLines={1}>{robot.robotName}</Text>
             {!!robot.robotType && (
               <View style={styles.typeBadge}>
-                <Text style={styles.typeText}>{robot.robotType}</Text>
+                <Text style={styles.typeText}>{robotTypeLabel(robot.robotType)}</Text>
               </View>
             )}
             <Text style={[type.mono, styles.robotIp]} numberOfLines={1}>
@@ -206,6 +236,9 @@ export default function ConnectedRobot() {
                 icon={<Icon size={20} color={item.iconColor} />}
                 iconColor={item.tileColor}
                 onPress={item.onPress}
+                right={"badge" in item && (status.activeAlarmCount ?? 0) > 0
+                  ? <StatusPill label={`${status.activeAlarmCount} active`} tone="danger" dot />
+                  : undefined}
               />
               {!isLast && <Divider inset />}
             </View>
@@ -221,17 +254,18 @@ export default function ConnectedRobot() {
           scroll area — breadcrumbs on wide, named back label on narrow. */}
       <PageHeader
         title={robot.robotName || "Connected Robot"}
-        subtitle={`${robot.robotType || "Robot"} · ${robot.ipAddress}:${robot.port}`}
+        subtitle={`${robotTypeLabel(robot.robotType) || "Robot"} · ${robot.ipAddress}:${robot.port}`}
         crumbs={[{ label: "Robot", href: "/robot" }, { label: "Connected Robot" }]}
-        backTo="/robot"
+        onBack={changeRobot}
+        onNavigate={changeRobot}
       />
       <ScrollView
         style={styles.scroll}
         contentContainerStyle={[styles.content, wideContent]}
         showsVerticalScrollIndicator={false}
       >
-      {isWide ? (
-        // Wide: robot info + Change Robot in a narrow left column, the navigation
+      {twoCol ? (
+        // Desktop: robot info + Change Robot in a narrow left column, the navigation
         // targets in the wider right one.
         <View style={styles.wideRow}>
           <View style={styles.wideLeftCol}>{infoSection}</View>

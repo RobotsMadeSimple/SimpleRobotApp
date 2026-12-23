@@ -1,8 +1,9 @@
 import { NotConnectedOverlay } from "@/src/components/ui/NotConnectedOverlay";
+import { useIsWide } from "@/src/components/ui/responsive";
 import { accents, Card, colors, Divider, ListRow, PageHeader, Screen, SectionHeader, spacing, StatTile } from "@/src/components/ui/kit";
 import { useGrids, usePoints, useStacks, useTools } from "@/src/providers/RobotProvider";
 import { router } from "expo-router";
-import { Grid3x3, Layers, LayoutGrid, MapPin, Wrench } from "lucide-react-native";
+import { Box, Grid3x3, Layers, LayoutGrid, MapPin, MoveHorizontal, Wrench } from "lucide-react-native";
 import { StyleSheet, View } from "react-native";
 
 const MENU_ITEMS = [
@@ -46,6 +47,22 @@ const MENU_ITEMS = [
     iconColor: accents.purple,
     onPress: () => router.navigate("/space/stacks"),
   },
+  {
+    label: "Conveyor Tracking",
+    description: "Track and pick parts on moving belts",
+    icon: MoveHorizontal,
+    tileColor: accents.orangeSoft,
+    iconColor: accents.orange,
+    onPress: () => router.navigate("/space/conveyors"),
+  },
+  {
+    label: "3D View",
+    description: "Watch the cell live and arrange its models in the scene editor",
+    icon: Box,
+    tileColor: accents.cyanSoft,
+    iconColor: accents.cyan,
+    onPress: () => router.navigate("/space/view-3d"),
+  },
 ];
 
 export default function SpacePage() {
@@ -53,6 +70,9 @@ export default function SpacePage() {
   const grids  = useGrids();
   const stacks = useStacks();
   const tools  = useTools();
+  // Narrow screens wrap the four tiles into a 2×2 grid so each keeps the full padding (matching the
+  // I/O and Program tabs) without truncating its label; wide shows them in one even row.
+  const isWide = useIsWide();
 
   const summaryTiles = [
     { label: "Points", value: points.length, icon: MapPin,     tint: [colors.success, colors.successSoft] as [string, string] },
@@ -68,15 +88,15 @@ export default function SpacePage() {
 
       <Screen>
         {/* ── Workspace summary ── */}
-        <SectionHeader title="Workspace" icon={LayoutGrid} style={styles.summaryHeader} />
-        <View style={styles.tileRow}>
+        <View style={[styles.tileRow, !isWide && styles.tileRowWrap]}>
           {summaryTiles.map(({ label, value, icon, tint }) => (
-            <StatTile key={label} label={label} value={value} icon={icon} tint={tint} style={styles.tile} />
+            <StatTile key={label} label={label} value={value} icon={icon} tint={tint}
+              style={[styles.tile, !isWide && styles.tileNarrow]} />
           ))}
         </View>
 
         {/* ── Navigation ── */}
-        <SectionHeader title="Navigate to" style={styles.summaryHeader} />
+        <SectionHeader title="Navigate to" />
         <Card>
           {MENU_ITEMS.map((item, i) => {
             const Icon = item.icon;
@@ -107,17 +127,22 @@ const styles = StyleSheet.create({
     backgroundColor: colors.background,
   },
 
-  summaryHeader: { marginTop: spacing.sm },
-
   // ── Stat tile rows ────────────────────────────────────────────────────────
-  // flexWrap so 4 tiles wrap to 2×2 on narrow phones instead of overflowing.
+  // Single fixed row of 4 equal columns — NO flexWrap. Each tile is flex:1 so
+  // the cards always share the row evenly regardless of width or fold state.
+  // (flexWrap + percentage/measured flexBasis used to let the 4th tile reflow
+  //  to its own full-width line on some widths / after a foldable resize.)
   tileRow: {
     flexDirection: "row",
-    flexWrap: "wrap",
     gap: spacing.sm + 2,
   },
+  tileRowWrap: { flexWrap: "wrap" },
+  tileNarrow:  { flexBasis: "47%" },
   tile: {
-    flexGrow: 1,
-    flexBasis: 130,
+    flex: 1,
+    minWidth: 0,
+    // Keep StatTile's own padding so these KPIs match the I/O and Program tabs — the tile is the
+    // single reusable component (src/components/ui/kit/StatTile) so the look never drifts; content
+    // shrinks/truncates on small phones rather than wrapping.
   },
 });

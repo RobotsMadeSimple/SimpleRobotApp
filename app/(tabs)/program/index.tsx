@@ -1,12 +1,14 @@
-import { useIsWide } from "@/src/components/ui/responsive";
+import { usePaneLayout } from "@/src/components/ui/responsive";
 import { SpeedOverrideModal } from "@/src/components/ui/SpeedOverrideModal";
 import { ProgramStatus, ProgramSummary } from "@/src/models/robotModels";
-import { useBuiltPrograms, useConnected, useProgramSummaries, useRobotStatus } from "@/src/providers/RobotProvider";
+import { findBackgroundStatus } from "@/src/models/backgroundStatus";
+import { useBuiltPrograms, useProgramSummaries, useRobotStatusValue } from "@/src/providers/RobotProvider";
 import { useActionPending } from "@/src/hooks/useActionPending";
 import { robotClient } from "@/src/services/RobotConnectService";
 import { LocalProgramService } from "@/src/services/LocalProgramService";
 import { router, useFocusEffect } from "expo-router";
-import { AlertTriangle, Box, Cpu, FileCode, Gauge, PlayCircle, Repeat2, ScanSearch, Smartphone, XCircle } from "lucide-react-native";
+import { openManual } from "@/src/docs/navigation";
+import { AlertTriangle, BookOpen, Box, Cpu, FileCode, Gauge, Layers, PlayCircle, Plug, Repeat2, ScanSearch, Smartphone, XCircle } from "lucide-react-native";
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   Animated,
@@ -18,6 +20,8 @@ import {
 import {
   Button,
   ButtonVariant,
+  Card,
+  Divider,
   EmptyState,
   InfoTip,
   ListRow,
@@ -38,6 +42,8 @@ import {
 const ROUTINE_TINT = { color: accents.purple, bg: accents.purpleSoft };
 const LOCAL_TINT    = { color: accents.orange, bg: accents.orangeSoft };
 const VISION_TINT   = { color: accents.cyan,   bg: accents.cyanSoft };
+const MANUAL_TINT   = { color: colors.success, bg: colors.successSoft };
+const BACKGROUND_TINT = { color: accents.pink, bg: accents.pinkSoft };
 
 // ── Status theming ─────────────────────────────────────────────────────────────
 // Collapsed onto the same handful of tones StatusPill uses (success/accent/
@@ -227,24 +233,19 @@ function RunningCard({ p, isBuilt, anotherBuiltRunning, speedOverridePercent, on
 export default function ProgramScreen() {
   const programSummaries = useProgramSummaries();
   const builtPrograms    = useBuiltPrograms();
-  const robotStatus      = useRobotStatus();
-  const isWide           = useIsWide();
+  // Only the status fields this page shows, so an arm move doesn't re-render the whole page.
+  const robotStatus      = {
+    backgroundPrograms:   useRobotStatusValue(s => s?.backgroundPrograms),
+    plugins:              useRobotStatusValue(s => s?.plugins),
+    speedOverridePercent: useRobotStatusValue(s => s?.speedOverridePercent),
+  };
+  // Two columns only at desktop (≥1100); below that the NavRail sidebar is already
+  // up, so the fixed 360px left column would squeeze the programs list into a
+  // too-narrow right column and truncate its labels — keep single-column there.
+  const twoCol           = usePaneLayout() === "desktop";
   const [visionCount,    setVisionCount]    = useState(0);
   const [localCount,     setLocalCount]     = useState(0);
   const [speedModalOpen, setSpeedModalOpen] = useState(false);
-  const [showVision,     setShowVision]     = useState(false);
-
-  // Re-run on (re)connect as well as on focus: if the controller starts while
-  // this tab is open, the focus-time request has already failed.
-  const connected = useConnected();
-  const loadVisionFlag = useCallback(() => {
-    if (!connected) return;
-    robotClient.getRobotConfig()
-      .then(cfg => setShowVision(cfg.enableCameras ?? false))
-      .catch(() => {});
-  }, [connected]);
-  useFocusEffect(loadVisionFlag);
-  useEffect(() => { loadVisionFlag(); }, [loadVisionFlag]);
 
   useFocusEffect(
     useCallback(() => {
@@ -264,8 +265,12 @@ export default function ProgramScreen() {
 
   const builtNames = new Set(builtPrograms.map(p => p.name));
 
+  // Background programs show on their own page (and its row below), not as "Now Running".
+  const backgroundNames = new Set(builtPrograms.filter(p => p.isBackground).map(p => p.name));
+  const mainSummaries   = programSummaries.filter(p => !backgroundNames.has(p.name));
+
   const isActiveStatus = (s: ProgramStatus) => s !== "Ready";
-  const activePrograms = programSummaries.filter(p => isActiveStatus(p.status));
+  const activePrograms = mainSummaries.filter(p => isActiveStatus(p.status));
 
   // Track the last program that was in a non-Ready state so it stays visible
   const lastRanNameRef = useRef<string | null>(null);
@@ -279,21 +284,28 @@ export default function ProgramScreen() {
     activePrograms.length > 0
       ? activePrograms[0]
       : lastRanNameRef.current
-        ? (programSummaries.find(p => p.name === lastRanNameRef.current) ?? null)
+        ? (mainSummaries.find(p => p.name === lastRanNameRef.current) ?? null)
         : null;
 
   function anotherBuiltRunning(forName: string) {
-    return programSummaries.some(
+    return mainSummaries.some(
       p => p.name !== forName && builtNames.has(p.name) &&
         (p.status === "Running" || p.status === "Starting" || p.status === "Finishing")
     );
   }
 
-  const robotProgramCount = builtPrograms.filter(p => !p.isRoutine).length +
+  // Background programs have their own page and count, so Programs leaves them out.
+  const robotProgramCount = builtPrograms.filter(p => !p.isRoutine && !p.isBackground).length +
     programSummaries.filter(p => !builtNames.has(p.name)).length;
   const routineCount      = builtPrograms.filter(p => p.isRoutine).length;
+  const backgroundList    = builtPrograms.filter(p => p.isBackground && !p.isRoutine);
+  const backgroundRunning = backgroundList.filter(p => findBackgroundStatus(robotStatus?.backgroundPrograms, p)).length;
 
-  const activeCount = programSummaries.filter(
+  // Plugins summary from the status poll (GetStatus.plugins, additive).
+  const pluginList     = robotStatus?.plugins ?? [];
+  const pluginsRunning = pluginList.filter(p => p.state === "running" || p.state === "degraded").length;
+
+  const activeCount = mainSummaries.filter(
     p => p.status === "Running" || p.status === "Starting" || p.status === "Finishing"
   ).length;
 
@@ -347,53 +359,94 @@ export default function ProgramScreen() {
         title="Programs"
         icon={Box}
         right={
-          <InfoTip text="A program is a full sequence the robot runs on its own. A routine is a reusable block of steps that programs call with a Call Routine step. Local Programs are drafts kept only on this device, not on the robot." />
+          <InfoTip text="A program is a full sequence the robot runs on its own. A routine is a reusable block of steps that programs call with a Call Routine step. A background program runs beside the main program without moving the arm. Local Programs are drafts kept only on this device, not on the robot." />
         }
       />
 
-      <ListRow
-        title="Programs"
-        subtitle={`${robotProgramCount} ${robotProgramCount === 1 ? "program" : "programs"}`}
-        icon={<Cpu size={20} color={colors.accent} />}
-        iconColor={colors.accentSoft}
-        onPress={() => router.navigate("/(tabs)/program/robot-programs")}
-      />
-
-      <ListRow
-        title="Routines"
-        subtitle={`${routineCount} ${routineCount === 1 ? "routine" : "routines"}`}
-        icon={<Repeat2 size={20} color={ROUTINE_TINT.color} />}
-        iconColor={ROUTINE_TINT.bg}
-        onPress={() => router.navigate("/program/routines")}
-      />
-
-      {localCount > 0 && (
-        <ListRow
-          title="Local Programs"
-          subtitle={`${localCount} ${localCount === 1 ? "draft on this device" : "drafts on this device"}`}
-          icon={<Smartphone size={20} color={LOCAL_TINT.color} />}
-          iconColor={LOCAL_TINT.bg}
-          onPress={() => router.navigate("/(tabs)/program/phone-programs")}
-        />
-      )}
-
-      {showVision && (
-        <ListRow
-          title="Vision Programs"
-          subtitle={`${visionCount} ${visionCount === 1 ? "program" : "programs"}`}
-          icon={<ScanSearch size={20} color={VISION_TINT.color} />}
-          iconColor={VISION_TINT.bg}
-          onPress={() => router.navigate("/(tabs)/program/vision")}
-        />
-      )}
-
-      <ListRow
-        title="G-code Files"
-        subtitle="Upload, run, and stream G-code"
-        icon={<FileCode size={20} color={accents.purple} />}
-        iconColor={accents.purpleSoft}
-        onPress={() => router.navigate("/(tabs)/program/gcode-files")}
-      />
+      {/* Encapsulating (padded) card with flat ListRows + dividers — matches the Space tab. */}
+      <Card>
+        {[
+          {
+            key: "programs",
+            title: "Programs",
+            subtitle: `${robotProgramCount} ${robotProgramCount === 1 ? "program" : "programs"}`,
+            icon: <Cpu size={20} color={colors.accent} />,
+            iconColor: colors.accentSoft,
+            onPress: () => router.navigate("/(tabs)/program/robot-programs"),
+          },
+          {
+            key: "routines",
+            title: "Routines",
+            subtitle: `${routineCount} ${routineCount === 1 ? "routine" : "routines"}`,
+            icon: <Repeat2 size={20} color={ROUTINE_TINT.color} />,
+            iconColor: ROUTINE_TINT.bg,
+            onPress: () => router.navigate("/program/routines"),
+          },
+          {
+            key: "background",
+            title: "Background",
+            subtitle: `${backgroundList.length} ${backgroundList.length === 1 ? "program" : "programs"}` +
+              (backgroundRunning > 0 ? ` · ${backgroundRunning} running` : ""),
+            icon: <Layers size={20} color={BACKGROUND_TINT.color} />,
+            iconColor: BACKGROUND_TINT.bg,
+            onPress: () => router.navigate("/program/background"),
+          },
+          {
+            key: "local",
+            title: "Local Programs",
+            subtitle: `${localCount} ${localCount === 1 ? "draft on this device" : "drafts on this device"}`,
+            icon: <Smartphone size={20} color={LOCAL_TINT.color} />,
+            iconColor: LOCAL_TINT.bg,
+            onPress: () => router.navigate("/(tabs)/program/phone-programs"),
+          },
+          {
+            key: "vision",
+            title: "Vision Programs",
+            subtitle: `${visionCount} ${visionCount === 1 ? "program" : "programs"}`,
+            icon: <ScanSearch size={20} color={VISION_TINT.color} />,
+            iconColor: VISION_TINT.bg,
+            onPress: () => router.navigate("/(tabs)/program/vision"),
+          },
+          {
+            key: "gcode",
+            title: "G-code Files",
+            subtitle: "Upload, run, and stream G-code",
+            icon: <FileCode size={20} color={accents.purple} />,
+            iconColor: accents.purpleSoft,
+            onPress: () => router.navigate("/(tabs)/program/gcode-files"),
+          },
+          {
+            key: "plugins",
+            title: "Plugins",
+            subtitle: pluginList.length === 0
+              ? "External steps, functions, and services"
+              : `${pluginsRunning} running / ${pluginList.length} installed`,
+            icon: <Plug size={20} color={colors.accent} />,
+            iconColor: colors.accentSoft,
+            onPress: () => router.navigate("/(tabs)/program/plugins"),
+          },
+          {
+            key: "manual",
+            title: "Programming Manual",
+            subtitle: "Concepts, every instruction and its parameters",
+            icon: <BookOpen size={20} color={MANUAL_TINT.color} />,
+            iconColor: MANUAL_TINT.bg,
+            onPress: () => openManual(),
+          },
+        ].map((item, i, arr) => (
+          <View key={item.key}>
+            <ListRow
+              card={false}
+              title={item.title}
+              subtitle={item.subtitle}
+              icon={item.icon}
+              iconColor={item.iconColor}
+              onPress={item.onPress}
+            />
+            {i < arr.length - 1 && <Divider inset />}
+          </View>
+        ))}
+      </Card>
     </>
   );
 
@@ -402,8 +455,8 @@ export default function ProgramScreen() {
       <PageHeader title="Program" subtitle="Build, run, and monitor robot programs" />
       <Screen>
         {statRow}
-        {isWide ? (
-          // Wide: the running program on the left, the page selectors on the right.
+        {twoCol ? (
+          // Desktop: the running program on the left, the page selectors on the right.
           <View style={styles.wideRow}>
             <View style={styles.wideLeftCol}>{runningSection}</View>
             <View style={styles.wideRightCol}>{navSection}</View>

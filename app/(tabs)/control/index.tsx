@@ -1,3 +1,4 @@
+import { ManualJointHoming, MANUAL_HOMING_INFO } from "@/src/components/ui/jog/ManualJointHoming";
 import { NotConnectedOverlay } from "@/src/components/ui/NotConnectedOverlay";
 import {
   Button,
@@ -16,7 +17,6 @@ import {
   StatusPill,
   type,
 } from "@/src/components/ui/kit";
-import { useIsWide } from "@/src/components/ui/responsive";
 import { useRobotStatus } from "@/src/providers/RobotProvider";
 import { robotClient } from "@/src/services/RobotConnectService";
 import { router } from "expo-router";
@@ -29,7 +29,7 @@ import {
   OctagonX,
 } from "lucide-react-native";
 import { useState } from "react";
-import { Modal, Pressable, StyleSheet, Text, View } from "react-native";
+import { Modal, Pressable, ScrollView, StyleSheet, Text, TouchableOpacity, View } from "react-native";
 
 // ── Homing state → human-readable label ───────────────────────────────────────
 const HOMING_LABELS: Record<string, string> = {
@@ -59,13 +59,21 @@ const HOMING_LABELS: Record<string, string> = {
 
 export default function Control() {
   const s = useRobotStatus();
-  const isWide = useIsWide();
-
   const isHoming = !!s?.homingState && s.homingState !== "WaitingForStart";
   const homingLabel = s?.homingState ? (HOMING_LABELS[s.homingState] ?? s.homingState) : "";
 
-  type PendingAction = { label: string; sub: string; icon: React.ReactNode; run: () => void } | null;
+  type PendingAction = {
+    label: string;
+    sub: string;
+    icon: React.ReactNode;
+    run: () => void;
+    /** Primary button text (default "Confirm"). */
+    confirmLabel?: string;
+    /** An alternative action offered beneath the primary one (e.g. manual homing on the Home popup). */
+    secondary?: { label: string; run: () => void };
+  } | null;
   const [confirm, setConfirm] = useState<PendingAction>(null);
+  const [homingOpen, setHomingOpen] = useState(false);
 
   const actions = [
     {
@@ -84,7 +92,10 @@ export default function Control() {
         label: "Home Robot",
         sub: "The robot will move to its home position. Make sure the workspace is clear.",
         icon: <HomeIcon size={28} color={colors.accent} />,
+        confirmLabel: "Home",
         run: () => robotClient.sendCommand("Home"),
+        // Secondary route from the same popup: set or zero a joint by hand, no motion.
+        secondary: { label: "Manual homing instead", run: () => { setConfirm(null); setHomingOpen(true); } },
       }),
     },
   ];
@@ -141,7 +152,8 @@ export default function Control() {
   const actionsSection = (
     <>
       <SectionHeader title="Actions" style={styles.actionsHeader} />
-      <Card padded={false}>
+      {/* Encapsulating (padded) card with flat ListRows + dividers — matches the Space tab. */}
+      <Card>
         {actions.map((item, i) => (
           <View key={item.label}>
             <ListRow
@@ -165,18 +177,9 @@ export default function Control() {
       <PageHeader title="Control" subtitle="Move the robot and run manual actions" />
 
       <Screen>
-        {isWide ? (
-          // Wide: live position/status on the left, the action selectors on the right.
-          <View style={styles.wideRow}>
-            <View style={styles.wideLeftCol}>{posSection}</View>
-            <View style={styles.wideRightCol}>{actionsSection}</View>
-          </View>
-        ) : (
-          <>
-            {posSection}
-            {actionsSection}
-          </>
-        )}
+        {/* Status KPIs sit as a full-width row at the top (both widths); actions below. */}
+        {posSection}
+        {actionsSection}
       </Screen>
 
       {/* ── Confirmation modal ───────────────────────────────────────── */}
@@ -195,15 +198,45 @@ export default function Control() {
                   onPress={() => setConfirm(null)}
                 />
                 <Button
-                  label="Confirm"
+                  label={confirm?.confirmLabel ?? "Confirm"}
                   variant="primary"
                   style={styles.confirmBtnFlex}
                   onPress={() => { confirm?.run(); setConfirm(null); }}
                 />
               </View>
+              {/* Secondary route (e.g. manual homing) — a quieter alternative beneath the primary action. */}
+              {confirm?.secondary && (
+                <Button
+                  label={confirm.secondary.label}
+                  variant="ghost"
+                  style={styles.confirmSecondaryBtn}
+                  onPress={() => confirm.secondary!.run()}
+                />
+              )}
             </Card>
           </Pressable>
         </Pressable>
+      </Modal>
+
+      {/* ── Manual joint homing modal ────────────────────────────────── */}
+      <Modal visible={homingOpen} transparent animationType="slide" onRequestClose={() => setHomingOpen(false)}>
+        <View style={styles.sheetBackdrop}>
+          <TouchableOpacity style={styles.sheetDismiss} activeOpacity={1} onPress={() => setHomingOpen(false)} />
+          <View style={styles.sheet}>
+            <View style={styles.sheetHeader}>
+              <View style={styles.sheetTitleRow}>
+                <Text style={styles.sheetTitle}>Manual Joint Homing</Text>
+                <InfoTip text={MANUAL_HOMING_INFO} />
+              </View>
+              <TouchableOpacity onPress={() => setHomingOpen(false)} style={styles.sheetCloseBtn}>
+                <Text style={styles.sheetCloseText}>✕</Text>
+              </TouchableOpacity>
+            </View>
+            <ScrollView showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">
+              <ManualJointHoming embedded />
+            </ScrollView>
+          </View>
+        </View>
       </Modal>
 
       {/* ── Homing modal ─────────────────────────────────────────────── */}
@@ -233,11 +266,6 @@ const styles = StyleSheet.create({
     flex: 1,
     backgroundColor: colors.background,
   },
-
-  // Wide: live position/status on a narrow left column, actions on the wider right.
-  wideRow:      { flexDirection: "row", gap: spacing.lg, alignItems: "flex-start" },
-  wideLeftCol:  { width: 360, gap: spacing.md },
-  wideRightCol: { flex: 1, gap: spacing.md },
 
   // ── Position card ────────────────────────────────────────────────────────
   badgeRow: {
@@ -301,6 +329,30 @@ const styles = StyleSheet.create({
   confirmBtnFlex: {
     flex: 1,
   },
+
+  confirmSecondaryBtn: {
+    width: "100%",
+    marginTop: spacing.sm,
+  },
+
+  // ── Manual joint homing sheet ────────────────────────────────────────────
+  sheetBackdrop: { flex: 1, backgroundColor: colors.overlay, justifyContent: "flex-end" },
+  sheetDismiss:  { flex: 1 },
+  sheet: {
+    backgroundColor: colors.surface,
+    borderTopLeftRadius: radii.xl, borderTopRightRadius: radii.xl,
+    padding: spacing.xl - 4, paddingBottom: spacing.xxl + 4,
+    maxHeight: "85%",
+    ...shadows.raised,
+  },
+  sheetHeader: {
+    flexDirection: "row", alignItems: "center",
+    justifyContent: "space-between", marginBottom: spacing.lg,
+  },
+  sheetTitleRow: { flexDirection: "row", alignItems: "center", gap: spacing.sm, flex: 1 },
+  sheetTitle:     type.title,
+  sheetCloseBtn:  { padding: spacing.xs },
+  sheetCloseText: { fontSize: 18, color: colors.textMuted },
 
   // ── Homing modal ─────────────────────────────────────────────────────────
   homingCard: {

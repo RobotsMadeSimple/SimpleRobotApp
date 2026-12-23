@@ -5,221 +5,52 @@ import {
   colors,
   Divider,
   EmptyState,
-  FormRow,
   InfoTip,
-  Input,
   PageHeader,
   radii,
   RadioRow,
   Screen,
   SectionHeader,
-  shadows,
   spacing,
   type,
 } from "@/src/components/ui/kit";
-import { useRobotStatus, useSelectedRobot, useTools } from "@/src/providers/RobotProvider";
+import { Tool } from "@/src/models/robotModels";
+import { motionWarningSuffix } from "@/src/models/robotActivity";
+import { useRobotStatus, useTools } from "@/src/providers/RobotProvider";
 import { robotClient } from "@/src/services/RobotConnectService";
-import { Check, Edit2, Plus, Wrench, X } from "lucide-react-native";
-import { useRef, useState } from "react";
-import {
-  KeyboardAvoidingView,
-  Modal,
-  Platform,
-  Pressable,
-  ScrollView,
-  StyleSheet,
-  Text,
-  View,
-} from "react-native";
+import { Plus, Wrench } from "lucide-react-native";
+import { usePushOnce } from "@/src/hooks/usePushOnce";
+import { Image, StyleSheet, Text, View } from "react-native";
 import { appAlert } from "@/src/components/ui/AppAlert";
+import { Space3DToggle, SpaceList3DLayout, useRememberedFlag } from "@/src/components/space/space3d";
+import type { Cell3DOptions, Cell3DPreview } from "@/src/components/ui/cell3d/bridge";
+import { useMemo } from "react";
 
-// ── Types ──────────────────────────────────────────────────────────────────────
-
-type ToolDraft = {
-  name: string;
-  description: string;
-  x: string; y: string; z: string;
-  rx: string; ry: string; rz: string;
-};
-
-const EMPTY_DRAFT: ToolDraft = {
-  name: "", description: "",
-  x: "0", y: "0", z: "0",
-  rx: "0", ry: "0", rz: "0",
-};
-
-// ── Coordinate field ──────────────────────────────────────────────────────────
-
-function CoordField({
-  label, value, onChange,
-}: { label: string; value: string; onChange: (v: string) => void }) {
-  return (
-    <View style={styles.coordField}>
-      <Text style={styles.coordFieldLabel}>{label}</Text>
-      <Input
-        style={styles.coordInput}
-        value={value}
-        onChangeText={onChange}
-        keyboardType="numeric"
-        selectTextOnFocus
-      />
-    </View>
-  );
-}
-
-// ── Tool form modal ────────────────────────────────────────────────────────────
-
-function ToolFormModal({
-  visible,
-  title,
-  draft,
-  onChangeDraft,
-  onSave,
-  onClose,
-}: {
-  visible: boolean;
-  title: string;
-  draft: ToolDraft;
-  onChangeDraft: (d: ToolDraft) => void;
-  onSave: () => void;
-  onClose: () => void;
-}) {
-  const set = (k: keyof ToolDraft) => (v: string) =>
-    onChangeDraft({ ...draft, [k]: v });
-  const robot   = useSelectedRobot();
-  const isAstro = robot?.robotType === 'ASTRO';
-
-  return (
-    <Modal visible={visible} transparent animationType="fade" onRequestClose={onClose}>
-      <KeyboardAvoidingView
-        style={styles.modalOuter}
-        behavior={Platform.OS === "ios" ? "padding" : "height"}
-      >
-        <Pressable style={styles.modalBackdrop} onPress={onClose}>
-          <Pressable style={styles.modalCard} onPress={() => {}}>
-
-            {/* Header */}
-            <View style={styles.modalHeader}>
-              <Text style={styles.modalTitle}>{title}</Text>
-              <Pressable onPress={onClose} hitSlop={12}>
-                <X size={18} color={colors.textFaint} />
-              </Pressable>
-            </View>
-
-            <ScrollView showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">
-
-              {/* Name */}
-              <FormRow label="Name" style={styles.formRow}>
-                <Input
-                  value={draft.name}
-                  onChangeText={set("name")}
-                  placeholder="e.g. Gripper"
-                  returnKeyType="next"
-                />
-              </FormRow>
-
-              {/* Description */}
-              <FormRow label="Description" style={styles.formRow}>
-                <Input
-                  value={draft.description}
-                  onChangeText={set("description")}
-                  placeholder="Optional"
-                  returnKeyType="next"
-                />
-              </FormRow>
-
-              {/* Position */}
-              <View style={styles.fieldLabelRow}>
-                <Text style={styles.fieldLabel}>TCP Offset (mm / °)</Text>
-                <InfoTip text="The tool center point's offset and rotation relative to the robot flange. This is the point that gets driven to saved coordinates while this tool is active." />
-              </View>
-              <View style={styles.coordGrid}>
-                <CoordField label="X"  value={draft.x}  onChange={set("x")}  />
-                <CoordField label="Y"  value={draft.y}  onChange={set("y")}  />
-                <CoordField label="Z"  value={draft.z}  onChange={set("z")}  />
-                {!isAstro && <CoordField label="RX" value={draft.rx} onChange={set("rx")} />}
-                {!isAstro && <CoordField label="RY" value={draft.ry} onChange={set("ry")} />}
-                <CoordField label="RZ" value={draft.rz} onChange={set("rz")} />
-              </View>
-
-              {/* Actions */}
-              <View style={styles.modalActions}>
-                <Button label="Cancel" variant="secondary" onPress={onClose} style={styles.modalCancel} />
-                <Button
-                  label="Save"
-                  variant="primary"
-                  icon={<Check size={15} color={colors.onAccent} />}
-                  onPress={onSave}
-                  disabled={!draft.name.trim()}
-                  style={styles.modalConfirm}
-                />
-              </View>
-
-            </ScrollView>
-          </Pressable>
-        </Pressable>
-      </KeyboardAvoidingView>
-    </Modal>
-  );
-}
+// The optional 3D view: the active tool's TCP at the live flange. No saved points belong to a
+// tool, so they start hidden (the Points chip shows them all).
+const VIEW3D_OPTIONS: Cell3DOptions = { points: false, locals: false, sets: false, toggles: ["points", "locals", "sets"], fit: "robot" };
 
 // ── Main page ─────────────────────────────────────────────────────────────────
 
 export default function ToolsPage() {
+  const pushOnce = usePushOnce();
   const tools      = useTools();
   const status     = useRobotStatus();
   const activeTool = status.activeTool;
 
-  const [createOpen, setCreateOpen] = useState(false);
-  const [editOpen,   setEditOpen]   = useState(false);
-  const [draft,      setDraft]      = useState<ToolDraft>(EMPTY_DRAFT);
-  const editingName = useRef<string>("");
+  // Optional live 3D (hidden by default, remembered on this device): the selected (active) tool's
+  // TCP drawn at the flange, by its stable id.
+  const [show3d, setShow3d] = useRememberedFlag("space.tools.view3d", false);
+  const activeToolId = (status as { activeToolId?: unknown }).activeToolId;
+  const selected = tools.find(t => (typeof activeToolId === "string" && activeToolId ? t.id === activeToolId : t.name === activeTool)) ?? null;
+  const toolPreview = useMemo<Cell3DPreview | null>(
+    () => (selected ? { kind: "tool", id: selected.id, name: selected.name, x: selected.x, y: selected.y, z: selected.z } : null),
+    [selected],
+  );
 
-  // ── Helpers ────────────────────────────────────────────────────────────────
-
-  function parseDraft(d: ToolDraft) {
-    return {
-      name:        d.name.trim(),
-      description: d.description.trim() || undefined,
-      x:  parseFloat(d.x)  || 0,
-      y:  parseFloat(d.y)  || 0,
-      z:  parseFloat(d.z)  || 0,
-      rx: parseFloat(d.rx) || 0,
-      ry: parseFloat(d.ry) || 0,
-      rz: parseFloat(d.rz) || 0,
-    };
-  }
-
-  function handleCreate() {
-    const p = parseDraft(draft);
-    robotClient.createTool(p);
-    setCreateOpen(false);
-    setDraft(EMPTY_DRAFT);
-  }
-
-  function openEdit(name: string) {
-    const t = tools.find(t => t.name === name);
-    if (!t) return;
-    editingName.current = name;
-    setDraft({
-      name:        t.name,
-      description: t.description,
-      x:  String(t.x),  y:  String(t.y),  z:  String(t.z),
-      rx: String(t.rx), ry: String(t.ry), rz: String(t.rz),
-    });
-    setEditOpen(true);
-  }
-
-  function handleEdit() {
-    const p = parseDraft(draft);
-    const orig = editingName.current;
-    robotClient.editTool(orig, {
-      newName:     p.name !== orig ? p.name : undefined,
-      description: p.description,
-      x: p.x, y: p.y, z: p.z,
-      rx: p.rx, ry: p.ry, rz: p.rz,
-    });
-    setEditOpen(false);
+  // Each tool is edited on its own page, linked by the tool's stable id.
+  function openEdit(tool: Tool) {
+    if (tool.id) pushOnce(`/space/tool-edit?id=${encodeURIComponent(tool.id)}`);
   }
 
   function confirmDelete(name: string) {
@@ -233,16 +64,28 @@ export default function ToolsPage() {
     );
   }
 
-  function toggleActiveTool(name: string) {
-    robotClient.setActiveTool(activeTool === name ? "None" : name);
+  // Setting the active tool is confirmed first (and warns if the robot is live),
+  // since the radio is now a deliberate action separate from opening the editor.
+  function confirmSetTool(name: string, label: string) {
+    const clearing = name === "None";
+    appAlert(
+      clearing ? "Clear active tool" : "Set active tool",
+      (clearing ? "Use no tool (TCP at the flange origin)?" : `Make "${label}" the active tool?`) +
+        motionWarningSuffix(status, "tool"),
+      [
+        { text: "Cancel", style: "cancel" },
+        { text: clearing ? "Clear tool" : "Set tool", onPress: () => robotClient.setActiveTool(name) },
+      ]
+    );
   }
 
   // ── Render ─────────────────────────────────────────────────────────────────
 
   return (
     <View style={styles.container}>
-      <PageHeader title="Tools" subtitle="Define TCP offsets and pick the active tool" />
+      <PageHeader title="Tools" subtitle="Define TCP offsets and pick the active tool" right={<Space3DToggle on={show3d} onChange={setShow3d} />} />
 
+      <SpaceList3DLayout show={show3d} persistKey="space-tools" options={VIEW3D_OPTIONS} preview={toolPreview}>
       <Screen>
         <SectionHeader
           title="Saved tools"
@@ -256,7 +99,7 @@ export default function ToolsPage() {
             title="No Tool"
             subtitleNode={<Text style={styles.toolCoords}>Origin (0, 0, 0)</Text>}
             selected={activeTool === ""}
-            onPress={() => robotClient.setActiveTool("None")}
+            onPress={() => confirmSetTool("None", "No Tool")}
             style={styles.radioRowPad}
             right={
               activeTool === "" ? (
@@ -288,16 +131,25 @@ export default function ToolsPage() {
                   <RadioRow
                     title={tool.name}
                     subtitleNode={
-                      tool.description ? (
-                        <Text style={styles.toolDesc} numberOfLines={1}>{tool.description}</Text>
-                      ) : (
-                        <Text style={styles.toolCoords}>
-                          {tool.x.toFixed(1)}, {tool.y.toFixed(1)}, {tool.z.toFixed(1)}
+                      <View style={styles.toolSub}>
+                        {!!tool.description && (
+                          <Text style={styles.toolDesc} numberOfLines={1}>{tool.description}</Text>
+                        )}
+                        <Text style={styles.toolCoords} numberOfLines={1}>
+                          TCP {tool.x.toFixed(1)}, {tool.y.toFixed(1)}, {tool.z.toFixed(1)}
                         </Text>
-                      )
+                      </View>
                     }
                     selected={isActive}
-                    onPress={() => toggleActiveTool(tool.name)}
+                    onPress={() => openEdit(tool)}
+                    onRadioPress={() => confirmSetTool(tool.name, tool.name)}
+                    left={
+                      <View style={styles.thumb}>
+                        {tool.thumbnail
+                          ? <Image source={{ uri: tool.thumbnail }} style={styles.thumbImg} resizeMode="contain" />
+                          : <Wrench size={30} color={colors.textFaint} />}
+                      </View>
+                    }
                     style={[isActive && styles.toolRowActive, styles.radioRowPad]}
                     right={
                       <View style={styles.rowActions}>
@@ -306,15 +158,6 @@ export default function ToolsPage() {
                             <Text style={styles.activeChipText}>Active</Text>
                           </View>
                         )}
-                        {/* Edit */}
-                        <Pressable
-                          style={styles.iconBtn}
-                          onPress={() => openEdit(tool.name)}
-                          hitSlop={8}
-                        >
-                          <Edit2 size={16} color={colors.textMuted} />
-                        </Pressable>
-
                         {/* Delete */}
                         <DeleteIconButton style={styles.iconBtn} onPress={() => confirmDelete(tool.name)} />
                       </View>
@@ -332,30 +175,11 @@ export default function ToolsPage() {
           variant="dashed"
           label="New Tool"
           icon={<Plus size={16} color={colors.accent} />}
-          onPress={() => { setDraft(EMPTY_DRAFT); setCreateOpen(true); }}
+          onPress={() => pushOnce("/space/tool-edit")}
         />
 
       </Screen>
-
-      {/* Create modal */}
-      <ToolFormModal
-        visible={createOpen}
-        title="New Tool"
-        draft={draft}
-        onChangeDraft={setDraft}
-        onSave={handleCreate}
-        onClose={() => setCreateOpen(false)}
-      />
-
-      {/* Edit modal */}
-      <ToolFormModal
-        visible={editOpen}
-        title="Edit Tool"
-        draft={draft}
-        onChangeDraft={setDraft}
-        onSave={handleEdit}
-        onClose={() => setEditOpen(false)}
-      />
+      </SpaceList3DLayout>
     </View>
   );
 }
@@ -369,8 +193,10 @@ const styles = StyleSheet.create({
   },
 
   // ── Tool row ──────────────────────────────────────────────────────────────
+  // Tall rows like the I/O device cards: a large image plate with the name and details beside it.
   radioRowPad: {
     paddingHorizontal: spacing.md + 2,
+    paddingVertical: spacing.md,
   },
   toolRowActive: {
     backgroundColor: colors.accentSoft,
@@ -381,6 +207,21 @@ const styles = StyleSheet.create({
     gap: spacing.sm + 2,
   },
 
+  // Leading tool thumbnail (auto close-up of the tool model / user image), or a wrench when there's none.
+  thumb: {
+    width: 76,
+    height: 76,
+    borderRadius: radii.md,
+    backgroundColor: "#ffffff",
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: colors.border,
+    alignItems: "center",
+    justifyContent: "center",
+    overflow: "hidden",
+  },
+  thumbImg: { width: "100%", height: "100%" },
+
+  toolSub: { gap: 2, marginTop: 2 },
   toolDesc: {
     fontSize: 12,
     color: colors.textFaint,
@@ -406,91 +247,5 @@ const styles = StyleSheet.create({
 
   iconBtn: {
     padding: spacing.xs,
-  },
-
-  // ── Modal ─────────────────────────────────────────────────────────────────
-  modalOuter: {
-    flex: 1,
-  },
-  modalBackdrop: {
-    flex: 1,
-    backgroundColor: colors.overlay,
-    justifyContent: "center",
-    alignItems: "center",
-    padding: spacing.xl,
-  },
-  modalCard: {
-    width: "100%",
-    maxWidth: 380,
-    maxHeight: "90%",
-    backgroundColor: colors.surface,
-    borderRadius: radii.xl,
-    padding: spacing.lg + 4,
-    ...shadows.raised,
-  },
-  modalHeader: {
-    flexDirection: "row",
-    justifyContent: "space-between",
-    alignItems: "center",
-    marginBottom: spacing.lg,
-  },
-  modalTitle: {
-    fontSize: 17,
-    fontWeight: "700",
-    color: colors.text,
-  },
-
-  // ── Form fields ───────────────────────────────────────────────────────────
-  fieldLabel: {
-    fontSize: 11,
-    fontWeight: "600",
-    color: colors.textFaint,
-    letterSpacing: 0.5,
-  },
-  fieldLabelRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: spacing.xs,
-    marginTop: spacing.xs,
-    marginBottom: spacing.xs + 2,
-  },
-  formRow: { marginBottom: spacing.md + 2 },
-
-  coordGrid: {
-    flexDirection: "row",
-    flexWrap: "wrap",
-    gap: spacing.sm,
-    marginBottom: spacing.lg,
-  },
-  coordField: {
-    width: "30%",
-    flexGrow: 1,
-  },
-  coordFieldLabel: {
-    fontSize: 10,
-    fontWeight: "700",
-    color: colors.textFaint,
-    letterSpacing: 0.6,
-    marginBottom: spacing.xs,
-  },
-  coordInput: {
-    ...type.mono,
-    paddingHorizontal: spacing.sm,
-    paddingVertical: spacing.sm,
-    textAlign: "center",
-  },
-
-  // ── Modal actions ─────────────────────────────────────────────────────────
-  modalActions: {
-    flexDirection: "row",
-    gap: spacing.sm + 2,
-    marginTop: spacing.xs,
-    marginBottom: spacing.xs,
-  },
-  modalCancel: {
-    flex: 1,
-  },
-  modalConfirm: {
-    flex: 2,
   },
 });

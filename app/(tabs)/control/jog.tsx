@@ -1,5 +1,11 @@
 import { AnimatedPressable } from "@/src/components/ui/AnimatedPressable";
+import { Cell3DView } from "@/src/components/ui/cell3d/Cell3DView";
+import type { Cell3DOptions } from "@/src/components/ui/cell3d/bridge";
+import { ArrayCellSheet } from "@/src/components/space/ArrayCellSheet";
+import { PointActionSheet, usePointPick } from "@/src/components/space/PointActionSheet";
+import { useSpaceSets } from "@/src/components/space/space3d";
 import JogPad from "@/src/components/ui/JogPad";
+import { SpeedSlider } from "@/src/components/ui/jog/SpeedSlider";
 import {
   Button,
   buttonTextColor,
@@ -22,15 +28,21 @@ import {
   spacing,
   type,
 } from "@/src/components/ui/kit";
-import { useIsWide, useWideContent } from "@/src/components/ui/responsive";
+import { useIsShort, useIsWide, useWideContent } from "@/src/components/ui/responsive";
+import { COMPACT_RAIL_WIDTH } from "@/src/components/ui/NavRail";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Point } from "@/src/models/robotModels";
 import { useLocals, usePoints, useRobotStatus, useTools } from "@/src/providers/RobotProvider";
 import { robotClient } from "@/src/services/RobotConnectService";
-import { router, Tabs, useFocusEffect } from "expo-router";
+import { teachHandoff } from "@/src/services/teachHandoff";
+import { router, Tabs, useFocusEffect, useLocalSearchParams } from "expo-router";
 import {
   ArrowRight,
+  Box,
   ChevronDown,
   ChevronRight,
+  Gamepad2,
+  Gauge,
   Grid2X2,
   MapPin,
   MousePointerClick,
@@ -45,17 +57,31 @@ import {
   X,
 } from "lucide-react-native";
 import React, { useCallback, useEffect, useState } from "react";
+import AsyncStorage from "@react-native-async-storage/async-storage";
+
+// Shared key: the last jog speed the user picked (continuous only), so Move-to-point / DRO moves
+// here and on the Points page default to it. Step modes (0.1/1/10 mm) aren't move speeds → Slow.
+export const LAST_MOVE_SPEED_KEY = "lastMoveSpeed";
+/** Which pane the desktop jog layout shows on the right ("3d" | "points"), and whether the phone
+ *  layout shows the 3D strip — remembered across visits. */
+const JOG_3D_KEY = "jog.view3d";
+/** The jog 3D views can show the saved grids / stacks (the Arrays chip, off by default); a tapped cell opens its move sheet. */
+const WIDE_3D_OPTIONS: Cell3DOptions = { sets: false, toggles: ["points", "locals", "sets", "trail"] };
+const NARROW_3D_OPTIONS: Cell3DOptions = { controls: "full", sets: false, toggles: ["sets"] };
 import {
   LayoutChangeEvent,
   Modal,
+  Platform,
   Pressable,
   ScrollView,
+  StyleProp,
   StyleSheet,
   Text,
   TextInput,
   TouchableOpacity,
   useWindowDimensions,
   View,
+  ViewStyle,
 } from "react-native";
 
 // ── Layout breakpoints (measured on the content area, not the window) ─────────
@@ -68,6 +94,8 @@ const THREE_COL_MIN = 1140; // config | pad + STOP/Teach | points
 const TWO_COL_MIN    = 810; // config (+ points) | pad + STOP/Teach
 /** Rough NavRail width, used only to seed the layout before onLayout measures. */
 const RAIL_ESTIMATE = 216;
+/** Short layout: vertical padding of the row (top + bottom) and the gap above STOP/Teach. */
+const SHORT_PAD_CHROME = 8 + 8 + 8;
 
 // ── Picker modal ──────────────────────────────────────────────────────────────
 // Generalized beyond a flat string list so mode/speed pickers can carry a
@@ -211,6 +239,7 @@ function Selector({
 // the same PickerModal machinery as the LOCAL/TOOL Selector above.
 function GridSelectorTile({
   label,
+  icon,
   value,
   options,
   onSelect,
@@ -219,8 +248,10 @@ function GridSelectorTile({
   viewLabel,
   viewRoute,
   mutedValue,
+  disabled,
 }: {
   label: string;
+  icon?: React.ReactNode;
   value: string;
   options: (string | PickerOption)[];
   onSelect: (v: string) => void;
@@ -230,16 +261,21 @@ function GridSelectorTile({
   viewRoute?: string;
   /** Dim the value text — set by call sites for an unset "None" value. */
   mutedValue?: boolean;
+  /** Non-interactive (e.g. CONTROL in Joint mode, where it doesn't apply). */
+  disabled?: boolean;
 }) {
   const [open, setOpen] = useState(false);
 
   return (
     <>
-      <Card onPress={() => setOpen(true)} style={styles.gridTile}>
-        <Text style={styles.selectorLabel}>{label}</Text>
-        <View style={styles.gridTileValueRow}>
-          <Text style={[styles.gridTileValue, mutedValue && styles.gridTileValueMuted]} numberOfLines={1}>{value}</Text>
-          <ChevronDown size={14} color={colors.textFaint} />
+      <Card onPress={disabled ? undefined : () => setOpen(true)} style={[styles.gridTile, disabled && styles.gridTileDisabled]}>
+        {icon && <View style={styles.gridTileIcon}>{icon}</View>}
+        <View style={styles.gridTileText}>
+          <Text style={styles.selectorLabel}>{label}</Text>
+          <View style={styles.gridTileValueRow}>
+            <Text style={[styles.gridTileValue, mutedValue && styles.gridTileValueMuted]} numberOfLines={1}>{value}</Text>
+            <ChevronDown size={14} color={colors.textFaint} />
+          </View>
         </View>
       </Card>
 
@@ -259,11 +295,26 @@ function GridSelectorTile({
   );
 }
 
+// Straight-line (translational) distance in mm from the robot's current position to a point.
+function distanceMm(p: { x: number; y: number; z: number }, s: { x: number; y: number; z: number }): number {
+  return Math.hypot(p.x - s.x, p.y - s.y, p.z - s.z);
+}
+
 // ── Teach modal ───────────────────────────────────────────────────────────────
+/** First unused "Point N" name, so a new teach is one tap away. */
+function suggestPointName(points: Point[]): string {
+  const taken = new Set(points.map((p) => p.name));
+  let i = points.length + 1;
+  while (taken.has(`Point ${i}`)) i++;
+  return `Point ${i}`;
+}
+
 function TeachModal({ onClose }: { onClose: () => void }) {
   const points = usePoints();
-  const [mode, setMode] = useState<"list" | "new">("list");
-  const [newName, setNewName] = useState("");
+  const status = useRobotStatus();
+  // Default to teaching a NEW point (name pre-filled); "Select Existing" switches to the list.
+  const [mode, setMode] = useState<"list" | "new">("new");
+  const [newName, setNewName] = useState(() => suggestPointName(points));
   const [search, setSearch] = useState("");
 
   const filtered = points.filter((p) =>
@@ -288,7 +339,7 @@ function TeachModal({ onClose }: { onClose: () => void }) {
         <View style={styles.dialogHeader}>
           <View style={styles.dialogTitleRow}>
             <Text style={styles.dialogTitle}>
-              {mode === "list" ? "Teach Point" : "New Point"}
+              {mode === "list" ? "Overwrite Point" : "New Point"}
             </Text>
             {mode === "list" && (
               <InfoTip text="Tap a saved point to overwrite it with the robot's current position — the point's stored coordinates are replaced and this cannot be undone. Use New Point to save the current position under a new name instead." />
@@ -324,16 +375,23 @@ function TeachModal({ onClose }: { onClose: () => void }) {
                 <View key={p.name}>
                   <TouchableOpacity style={styles.pointRow} onPress={() => teachPoint(p.name)} activeOpacity={0.7}>
                     <Text style={styles.pointName}>{p.name}</Text>
-                    <Text style={styles.pointCoords}>
-                      {p.x.toFixed(1)}, {p.y.toFixed(1)}, {p.z.toFixed(1)}
-                    </Text>
+                    <View style={styles.pointMeta}>
+                      <Text style={styles.pointCoords}>
+                        {p.x.toFixed(1)}, {p.y.toFixed(1)}, {p.z.toFixed(1)}
+                      </Text>
+                      <Text style={styles.pointDistance}>{distanceMm(p, status).toFixed(1)} mm away</Text>
+                    </View>
                   </TouchableOpacity>
                   {i < filtered.length - 1 && <Divider />}
                 </View>
               ))}
             </ScrollView>
 
-            <TouchableOpacity style={styles.newPointButton} onPress={() => setMode("new")} activeOpacity={0.7}>
+            <TouchableOpacity
+              style={styles.newPointButton}
+              onPress={() => { setNewName(suggestPointName(points)); setMode("new"); }}
+              activeOpacity={0.7}
+            >
               <Plus size={16} color={colors.accent} />
               <Text style={styles.newPointText}>New Point</Text>
             </TouchableOpacity>
@@ -351,13 +409,13 @@ function TeachModal({ onClose }: { onClose: () => void }) {
               />
             </FormRow>
             <View style={styles.modalActions}>
-              <Button label="Back" variant="secondary" style={styles.modalCancelFlex} onPress={() => setMode("list")} />
+              <Button label="Select Existing" variant="secondary" style={{ flex: 1 }} onPress={() => setMode("list")} />
               <Button
                 label="Teach Here"
                 variant="primary"
                 icon={<MousePointerClick size={15} color={buttonTextColor("primary")} />}
                 disabled={!newName.trim()}
-                style={styles.modalConfirmFlex}
+                style={{ flex: 1 }}
                 onPress={teachNew}
               />
             </View>
@@ -403,8 +461,16 @@ const speedTileOptions: PickerOption[] = [
 export default function JogScreen() {
   const [selectedSpeed, setSelectedSpeed] = useState("Slow");
   const [mode, setMode]                 = useState("XYZ");
+  const [padStyle, setPadStyle]         = useState<"buttons" | "joystick">("buttons");
   const [teachOpen, setTeachOpen]       = useState(false);
   const [jogSpeeds, setJogSpeeds]       = useState<{ Slow: number; Normal: number; Fast: number } | undefined>(undefined);
+
+  // Program-point teach mode: opened from the builder with the point to teach. The header shows
+  // "Teaching [name]" and the Teach button captures the live base-frame pose, hands it back to the
+  // builder (teachHandoff) and returns, instead of saving to the global point library.
+  const { teachPointId, teachPointName, returnTo } =
+    useLocalSearchParams<{ teachPointId?: string; teachPointName?: string; returnTo?: string }>();
+  const teaching = !!teachPointName;
 
   const tools      = useTools();
   const locals     = useLocals();
@@ -412,20 +478,54 @@ export default function JogScreen() {
   const status     = useRobotStatus();
   const activeTool = status.activeTool;
   const wideContent = useWideContent();
-  const { width: windowWidth } = useWindowDimensions();
+  const { width: windowWidth, height: windowHeight } = useWindowDimensions();
   const isWide = useIsWide();
+  const isShort = useIsShort();
+  const insets = useSafeAreaInsets();
 
   // Lay out against the real content width (the NavRail eats ~216px of the
   // window on wide screens), seeded from the window so the first frame is right.
   const [measuredWidth, setMeasuredWidth] = useState(0);
-  const paneWidth = measuredWidth || (isWide ? windowWidth - RAIL_ESTIMATE : windowWidth);
+  const [measuredHeight, setMeasuredHeight] = useState(0);
+  const paneWidth = measuredWidth || (isWide ? windowWidth - (isShort ? COMPACT_RAIL_WIDTH : RAIL_ESTIMATE) : windowWidth);
   const threeColumn = paneWidth >= THREE_COL_MIN;
   const twoColumn   = !threeColumn && paneWidth >= TWO_COL_MIN;
   const wideLayout  = threeColumn || twoColumn;
 
+  // Narrow pad sizing: the pad's height budget is the window minus the (fixed) header, config
+  // block, footer and the bottom tab bar — all measured/known independently, so the pad never
+  // feeds back into its own size. Window height is used (reliable) rather than the container,
+  // whose flex height can mirror the pad on web.
+  const TAB_BAR_RESERVE = 70;
+  const [headerH, setHeaderH] = useState(0);
+  const [topH,    setTopH]    = useState(0);
+  const [footH,   setFootH]   = useState(0);
+  const padMaxH = headerH && topH && footH
+    ? Math.max(120, windowHeight - headerH - topH - footH - TAB_BAR_RESERVE)
+    : undefined;
+
+  // Short (landscape phone): config scrolls on the left, the pad + STOP/Teach column sits on the
+  // right and never scrolls. The pad's height budget is the page minus the header, the STOP/Teach
+  // row and the column's padding; its width budget is the column (expressed as the equivalent
+  // 3-row height, since the pads size from maxHeight).
+  // Wide: the phone layout's column on the left (its pad budget is that column's height minus the
+  // fixed top block and the STOP/Teach footer), the 3D view takes the rest.
+  const wideJogColW = Math.round(Math.min(460, Math.max(360, paneWidth * 0.4)));
+  const [wideColH, setWideColH] = useState(0);
+  const widePadMaxH = wideColH && topH && footH ? Math.max(120, wideColH - topH - footH - spacing.lg * 2) : undefined;
+
+  const shortPadColW = Math.round(Math.min(400, Math.max(280, paneWidth * 0.48)));
+  const shortPadMaxH = headerH && footH
+    ? Math.max(120, Math.min(
+        (measuredHeight || windowHeight) - headerH - footH - SHORT_PAD_CHROME - insets.bottom,
+        3 * ((shortPadColW - 3 * 8) / 4) + 2 * 8,
+      ))
+    : undefined;
+
   const onContentLayout = useCallback((e: LayoutChangeEvent) => {
-    const w = e.nativeEvent.layout.width;
+    const { width: w, height: h } = e.nativeEvent.layout;
     setMeasuredWidth((prev) => (Math.abs(prev - w) > 1 ? w : prev));
+    setMeasuredHeight((prev) => (Math.abs(prev - h) > 1 ? h : prev));
   }, []);
 
   const [tool, setToolLocal] = useState(activeTool || "None");
@@ -452,6 +552,16 @@ export default function JogScreen() {
     { label: "Tool",  value: "Tool",  icon: (c: string, s: number) => <Wrench size={s} color={c} /> },
     { label: "Joint", value: "Joint", icon: (c: string, s: number) => <RotateCw size={s} color={c} /> },
   ];
+
+  // Speed slider stops: fine step → fast continuous for the button pad; only the continuous
+  // speeds for the analog joystick (discrete steps don't apply to it).
+  const speedSliderOptions = (padStyle === "joystick" ? ["Slow", "Normal", "Fast"] : speedOptions)
+    .map(s => ({ key: s, label: s }));
+
+  // A step speed left selected when switching to the joystick would be meaningless.
+  useEffect(() => {
+    if (padStyle === "joystick" && selectedSpeed.includes("mm")) setSelectedSpeed("Normal");
+  }, [padStyle, selectedSpeed]);
 
   // Reload jog speeds whenever this screen comes into focus (picks up config changes immediately)
   useFocusEffect(useCallback(() => {
@@ -483,8 +593,40 @@ export default function JogScreen() {
   // ── Move-to-point (mechanics mirrored from Space › Points) ──────────────────
   const [pointSearch, setPointSearch]     = useState("");
   const [pointsOpen, setPointsOpen]       = useState(false);
+
+  // ── Live 3D view (right pane on desktop, collapsible in two-column, toggle on narrow) ──
+  const [sidePane, setSidePane] = useState<"3d" | "points">("3d");
+  const [show3d, setShow3d]     = useState(false);
+  useEffect(() => {
+    AsyncStorage.getItem(JOG_3D_KEY).then(raw => {
+      if (!raw) return;
+      const v = JSON.parse(raw);
+      if (v.sidePane === "3d" || v.sidePane === "points") setSidePane(v.sidePane);
+      if (typeof v.show3d === "boolean") setShow3d(v.show3d);
+    }).catch(() => {});
+  }, []);
+  const save3d = (patch: Partial<{ sidePane: "3d" | "points"; show3d: boolean }>) => {
+    const next = { sidePane, show3d, ...patch };
+    if (patch.sidePane) setSidePane(patch.sidePane);
+    if (patch.show3d !== undefined) setShow3d(patch.show3d);
+    AsyncStorage.setItem(JOG_3D_KEY, JSON.stringify(next)).catch(() => {});
+  };
+  // A point tapped in the 3D view opens the shared point action sheet (by stable id).
+  const pick3d = usePointPick();
+  const spaceSets3d = useSpaceSets();
   const [moveTarget, setMoveTarget]       = useState<Point | null>(null);
   const [moveSpeed, setMoveSpeed]         = useState<"Slow" | "Normal" | "Fast">("Normal");
+
+  // Move-to-point / DRO-to-position speed tracks the current jog speed selection: the same
+  // Slow/Normal/Fast when a continuous speed is picked, or Slow when an incremental step
+  // (0.1/1/10 mm) is selected. Persisted so the Points page can default to it too.
+  useEffect(() => {
+    const effective: "Slow" | "Normal" | "Fast" = selectedSpeed.includes("mm")
+      ? "Slow"
+      : (selectedSpeed as "Slow" | "Normal" | "Fast");
+    setMoveSpeed(effective);
+    AsyncStorage.setItem(LAST_MOVE_SPEED_KEY, effective).catch(() => {});
+  }, [selectedSpeed]);
   const [movingFromPage, setMovingFromPage] = useState(false);
   const [movingToName, setMovingToName]   = useState<string | null>(null);
   const [alreadyHere, setAlreadyHere]     = useState<string | null>(null);
@@ -532,7 +674,7 @@ export default function JogScreen() {
   // once (same sequencing the rest of the screen uses).
   const [actionTarget, setActionTarget] = useState<Point | null>(null);
   const [editTarget, setEditTarget]     = useState<Point | null>(null);
-  const [editDraft, setEditDraft]       = useState({ x: "", y: "", z: "", rz: "" });
+  const [editDraft, setEditDraft]       = useState({ x: "", y: "", z: "", rz: "", description: "" });
   const [teachTarget, setTeachTarget]   = useState<Point | null>(null);
 
   const editFields = ["x", "y", "z", "rz"] as const;
@@ -547,6 +689,7 @@ export default function JogScreen() {
       y:  p.y.toString(),
       z:  p.z.toString(),
       rz: p.rz.toString(),
+      description: p.description ?? "",
     });
     setActionTarget(null);
     setEditTarget(p);
@@ -562,6 +705,7 @@ export default function JogScreen() {
       y:  Number(editDraft.y),
       z:  Number(editDraft.z),
       rz: Number(editDraft.rz),
+      description: editDraft.description.trim(),
     });
     setEditTarget(null);
   }
@@ -633,6 +777,98 @@ export default function JogScreen() {
 
   // The pieces the layout arranges. Defined once so every layout places the same
   // controls without duplicating them.
+  // Buttons / Joystick toggle — only meaningful for the cartesian modes. Lives in the fixed
+  // config area (not above the pad) so it doesn't eat jog space or scroll away on mobile.
+  const padStyleToggle = mode !== "Joint" ? (
+    <SegmentedControl
+      style={styles.padStyleToggle}
+      options={[{ label: "Buttons", value: "buttons" }, { label: "Joystick", value: "joystick" }]}
+      value={padStyle}
+      onChange={(v) => setPadStyle(v as "buttons" | "joystick")}
+      size="sm"
+    />
+  ) : null;
+
+  // Mobile config: a 2×3 grid of tiles (label + value, tap to change) — motion, control, local,
+  // tool, points, speed — with the DRO in its own section beneath (see narrow render). Built as
+  // three fixed rows of two flex:1 tiles (NOT flex-wrap) so a fold/unfold resize can never reflow
+  // the column count — wrap + percentage/measured widths were reflowing to 3 or 1 columns.
+  const configMobile = (
+    <View style={styles.configGrid}>
+      <View style={styles.gridRow}>
+        <GridSelectorTile
+          label="MOTION"
+          icon={<Move3d size={22} color={colors.textMuted} />}
+          value={mode}
+          options={jogModeTileOptions}
+          onSelect={setMode}
+          titleInfo={JOG_MODE_INFO}
+        />
+        <GridSelectorTile
+          label="CONTROL"
+          icon={<Gamepad2 size={22} color={colors.textMuted} />}
+          value={mode === "Joint" ? "—" : padStyle === "joystick" ? "Joystick" : "Buttons"}
+          options={["Buttons", "Joystick"]}
+          onSelect={(v) => setPadStyle(v === "Joystick" ? "joystick" : "buttons")}
+          disabled={mode === "Joint"}
+          mutedValue={mode === "Joint"}
+          titleInfo="Buttons gives directional jog buttons. Joystick gives analog thumbsticks for X/Y, Z and rotation. (Joint mode always uses buttons.)"
+        />
+      </View>
+      <View style={styles.gridRow}>
+        <GridSelectorTile
+          label="LOCAL"
+          icon={<Grid2X2 size={22} color={colors.textMuted} />}
+          value={local}
+          options={localOptions}
+          onSelect={setLocal}
+          viewLabel="View Locals"
+          viewRoute="/space/locals"
+          mutedValue={local === "None"}
+        />
+        <GridSelectorTile
+          label="TOOL"
+          icon={<Wrench size={22} color={colors.textMuted} />}
+          value={tool || "None"}
+          options={["None", ...tools.map(t => t.name)]}
+          onSelect={setTool}
+          viewLabel="View Tools"
+          viewRoute="/space/tools"
+          mutedValue={(tool || "None") === "None"}
+        />
+      </View>
+      <View style={styles.gridRow}>
+        <Card onPress={() => setPointsOpen(true)} style={styles.gridTile}>
+          <View style={styles.gridTileIcon}><MapPin size={22} color={colors.textMuted} /></View>
+          <View style={styles.gridTileText}>
+            <Text style={styles.selectorLabel}>POINTS</Text>
+            <View style={styles.gridTileValueRow}>
+              <Text style={styles.gridTileValue} numberOfLines={1}>{points.length} saved</Text>
+              <ChevronRight size={14} color={colors.textFaint} />
+            </View>
+          </View>
+        </Card>
+        <GridSelectorTile
+          label="SPEED"
+          icon={<Gauge size={22} color={colors.textMuted} />}
+          value={selectedSpeed}
+          options={speedTileOptions}
+          onSelect={setSelectedSpeed}
+          titleInfo={SPEED_INFO}
+          footnote={SPEED_FOOTNOTE}
+        />
+      </View>
+    </View>
+  );
+
+  // DRO as its own compact section beneath the config grid (narrow layout). PositionReadout
+  // renders its own Card, so pass card={false} and wrap once to keep it a single card.
+  const droSection = (
+    <Card padded={false} style={styles.droCard}>
+      <PositionReadout axes={coords} inline size="lg" card={false} onAxisPress={openAxisTarget} />
+    </Card>
+  );
+
   const configCard = (
     <Card>
       {/* Jog mode */}
@@ -641,27 +877,12 @@ export default function JogScreen() {
         <InfoTip text="XYZ jogs along the room/local axes. Tool jogs along the tool tip's own axes (e.g. it always plunges straight into the tip). Joint moves a single robot joint at a time." />
       </View>
       <SegmentedControl options={jogModes} value={mode} onChange={setMode} />
+      {padStyleToggle && <View style={{ marginTop: spacing.sm }}>{padStyleToggle}</View>}
 
       <Divider style={styles.cardSeparator} />
 
-      {/* Speed */}
-      <View style={styles.fieldLabelRow}>
-        <Text style={styles.selectorLabel}>SPEED</Text>
-        <InfoTip text="Slow/Normal/Fast jog continuously while held, at the speeds set on Robot › Configure. The 0.1/1/10 mm chips take one precise step per tap in XYZ and Joint mode — in Tool mode they instead jog continuously at a very slow speed." />
-      </View>
-      {/* Config card only renders on wide layouts, so keep all six speeds on one row
-          (equal-width, no wrap) rather than letting them spill onto a second line. */}
-      <ChipGroup style={styles.speedGroup}>
-        {speedOptions.map((spd) => (
-          <Chip
-            key={spd}
-            label={spd}
-            selected={selectedSpeed === spd}
-            onPress={() => setSelectedSpeed(spd)}
-            style={styles.speedChip}
-          />
-        ))}
-      </ChipGroup>
+      {/* Speed — same slider as mobile (fine step → fast continuous; continuous-only for joystick) */}
+      <SpeedSlider options={speedSliderOptions} value={selectedSpeed} onChange={setSelectedSpeed} />
 
       <Divider style={styles.cardSeparator} />
 
@@ -734,13 +955,6 @@ export default function JogScreen() {
   );
 
   // CNC-style DRO — the axis list replaces the old 4-across coordinate strip.
-  // Wide layout only; kept at its established "lg" size.
-  // Rows are tappable: a tap opens the type-a-target dialog (or a notice when
-  // the frame/mode guards block it — see openAxisTarget).
-  const dro = (
-    <PositionReadout axes={coords} size="lg" onAxisPress={openAxisTarget} />
-  );
-
   // Narrow-only replacement for dro: a single-row inline strip (axis tile +
   // value per axis, no targets) so the DRO doesn't push the pinned jog pad
   // below the fold on phone widths.
@@ -748,30 +962,36 @@ export default function JogScreen() {
     <PositionReadout axes={coords} inline onAxisPress={openAxisTarget} />
   );
 
-  const jogPad = (
-    <View style={styles.jogWrapper}>
-      <JogPad jogMode={mode} selectedSpeed={selectedSpeed} speedOverrides={jogSpeeds} />
-    </View>
-  );
+  // Teach-mode: capture the live BASE-frame pose for the program point and hand it back to the
+  // builder (which owns the point in its in-memory doc), then return to it. router.back() keeps the
+  // builder instance — and its unsaved document — alive, so never replace/remount it.
+  const teachProgramPoint = () => {
+    if (!teachPointId) return;
+    teachHandoff.set(teachPointId, teachPointName ?? "", {
+      x: s.x ?? 0, y: s.y ?? 0, z: s.z ?? 0, rx: s.rx ?? 0, ry: s.ry ?? 0, rz: s.rz ?? 0,
+    });
+    if (router.canGoBack()) router.back();
+    else if (returnTo) router.replace(returnTo as Parameters<typeof router.replace>[0]);
+  };
 
-  const stopTeach = (inline: boolean) => (
+  const stopTeach = (inline: boolean, compact = false) => (
     <View style={[styles.bottomRow, inline && styles.bottomRowInline]}>
       <Button
         label="STOP"
         variant="destructive"
         icon={<OctagonX size={22} color={buttonTextColor("destructive")} />}
-        style={[styles.stopButton, inline && styles.stopButtonWide]}
+        style={[styles.stopButton, inline && !compact && styles.stopButtonWide]}
         textStyle={styles.stopText}
         onPress={() => robotClient.sendCommand("HardStop")}
       />
 
       <Button
-        label="Teach"
+        label={teaching ? "Teach Point" : "Teach"}
         variant="ghost"
         icon={<MousePointerClick size={18} color={colors.accent} />}
-        style={[styles.teachButton, inline && styles.teachButtonWide]}
+        style={[styles.teachButton, inline && !compact && styles.teachButtonWide]}
         textStyle={styles.teachButtonText}
-        onPress={() => setTeachOpen(true)}
+        onPress={teaching ? teachProgramPoint : () => setTeachOpen(true)}
       />
     </View>
   );
@@ -912,65 +1132,159 @@ export default function JogScreen() {
     </Modal>
   );
 
+  /** Every jog 3D view: a tapped point / grid cell / stack slot opens its move sheet (highlighted while open). */
+  const jog3d = (style: StyleProp<ViewStyle>, persistKey: string, options: Cell3DOptions = WIDE_3D_OPTIONS) => (
+    <Cell3DView style={style} persistKey={persistKey} options={options} sets={spaceSets3d} highlight={pick3d.highlight} onPick={pick3d.onPick} />
+  );
+
+  /** Desktop right column: the live 3D view or the saved points, one at a time. */
+  const sidePanel = (
+    <View style={styles.sidePanel}>
+      <SegmentedControl
+        size="sm"
+        options={[
+          { label: "3D view", value: "3d", icon: (c: string, z: number) => <Box size={z} color={c} /> },
+          { label: `Points · ${points.length}`, value: "points", icon: (c: string, z: number) => <MapPin size={z} color={c} /> },
+        ]}
+        value={sidePane}
+        onChange={(v) => save3d({ sidePane: v as "3d" | "points" })}
+      />
+      {sidePane === "3d" ? (
+        <Card padded={false} style={styles.cell3dCard}>
+          {jog3d(styles.cell3dFill, "jog")}
+        </Card>
+      ) : pointsPanel}
+    </View>
+  );
+
+  /** Narrow: a compact 3D strip above the pad (opt-in from the header, the pad shrinks to fit). */
+  const cell3dNarrow = show3d ? (
+    <Card padded={false} style={styles.cell3dCollapsible}>
+      {jog3d({ height: Math.round(Math.max(280, Math.min(420, windowHeight * 0.42))) }, "jog-narrow", NARROW_3D_OPTIONS)}
+    </Card>
+  ) : null;
+
   return (
     <View style={styles.container} onLayout={onContentLayout}>
       <Tabs.Screen options={{ tabBarStyle: { display: "none" }, headerShown: false }} />
-      <PageHeader
-        title="Jog & Teach"
-        subtitle="Manually move the robot, then save a point at its current position"
-        backTo="/control"
-      />
+      <View onLayout={e => setHeaderH(e.nativeEvent.layout.height)}>
+        <PageHeader
+          title={teaching ? `Teaching ${teachPointName}` : "Jog & Teach"}
+          subtitle={teaching
+            ? "Jog to the position, then tap Teach Point to capture it"
+            : "Manually move the robot, then save a point at its current position"}
+          // In teach mode return to the live builder (one pop) so its unsaved document survives;
+          // dismissTo a route could pop past it.
+          backTo={teaching ? undefined : "/control"}
+          onBack={teaching ? () => { teachHandoff.clear(); if (router.canGoBack()) router.back(); } : undefined}
+          // The 3D view is only offered where it doesn't fight the jog pad: the short (landscape)
+          // layout parks it in a scrolling side column. In narrow (portrait) it would sit on top of
+          // the pad, so it's dropped there entirely (view + toggle). Wide has its own 3D pane.
+          right={isShort ? (
+            <Button
+              size="sm"
+              variant={show3d ? "ghost" : "secondary"}
+              label={show3d ? "Hide 3D" : "3D"}
+              icon={<Box size={15} color={show3d ? colors.accent : colors.textSecondary} />}
+              onPress={() => save3d({ show3d: !show3d })}
+            />
+          ) : undefined}
+        />
+      </View>
 
-      {wideLayout ? (
-        // Wide: jog config + DRO on the left, the pad with STOP/Teach directly
-        // underneath in the middle, saved points on the right (desktop widths).
-        <View style={styles.wideRow}>
-          <View style={[styles.sideCol, threeColumn && styles.sideColThree]}>
-            <ScrollView
-              style={styles.scroll}
-              contentContainerStyle={styles.sideColContent}
-              showsVerticalScrollIndicator={false}
-              keyboardShouldPersistTaps="handled"
-            >
-              {configCard}
-              {dro}
-              {/* Two-column widths have no room for a third pane — the points
-                  list rides along under the config column instead. */}
-              {twoColumn && pointsCollapsible}
-            </ScrollView>
-          </View>
-
-          <View style={styles.padCol}>
-            {jogPad}
-            {stopTeach(true)}
-          </View>
-
-          {threeColumn && (
-            <View style={[styles.sideCol, styles.sideColThree, styles.pointsCol]}>
-              {pointsPanel}
+      {isShort ? (
+        // Short (a phone on its side): the DRO (first, so it stays in view while jogging), the
+        // optional 3D view, config and points scroll on the left; the pad with STOP/Teach beneath
+        // it is pinned on the right, always on screen.
+        <View style={[styles.shortRow, { paddingBottom: spacing.sm + insets.bottom }]}>
+          <ScrollView
+            style={styles.scroll}
+            contentContainerStyle={styles.sideColContent}
+            showsVerticalScrollIndicator={false}
+            keyboardShouldPersistTaps="handled"
+          >
+            <Card padded={false}>
+              <PositionReadout axes={coords} inline size="lg" card={false} onAxisPress={openAxisTarget} />
+            </Card>
+            {cell3dNarrow}
+            {configCard}
+            {pointsCollapsible}
+          </ScrollView>
+          <View style={[styles.shortPadCol, { width: shortPadColW }]}>
+            <View style={styles.shortPadArea}>
+              <JogPad
+                jogMode={mode}
+                selectedSpeed={selectedSpeed}
+                speedOverrides={jogSpeeds}
+                padStyle={padStyle}
+                maxHeight={shortPadMaxH}
+              />
             </View>
-          )}
+            <View onLayout={e => setFootH(e.nativeEvent.layout.height)}>{stopTeach(true, true)}</View>
+          </View>
+        </View>
+      ) : wideLayout ? (
+        // Wide: the phone (narrow) layout as the left column — config tiles and DRO fixed at the
+        // top, the jog pad pinned above STOP/Teach — and the 3D view (or the saved points) filling
+        // the right column.
+        <View style={[styles.wideRow, { paddingBottom: spacing.lg + insets.bottom }]}>
+          <View style={[styles.wideJogCol, { width: wideJogColW }]} onLayout={e => setWideColH(e.nativeEvent.layout.height)}>
+            <View style={styles.wideJogTop} onLayout={e => setTopH(e.nativeEvent.layout.height)}>
+              {configMobile}
+              {droSection}
+            </View>
+            <View style={styles.narrowPadArea}>
+              <JogPad
+                jogMode={mode}
+                selectedSpeed={selectedSpeed}
+                speedOverrides={jogSpeeds}
+                padStyle={padStyle}
+                maxHeight={widePadMaxH}
+                width={wideJogColW}
+                keyboard
+              />
+            </View>
+            {/* The keyboard hint rides in the measured footer so the pad's budget accounts for it. */}
+            <View onLayout={e => setFootH(e.nativeEvent.layout.height)}>
+              {Platform.OS === "web" && mode !== "Joint" && (
+                <Text style={styles.keyHint}>Keys: W A S D move · Q E rotate · Space up · Shift down</Text>
+              )}
+              {stopTeach(false)}
+            </View>
+          </View>
+          <View style={styles.wide3dCol}>{sidePanel}</View>
+          {pointsModal}
         </View>
       ) : (
         // Narrow: config/points/DRO scroll; the jog pad is PINNED above the
         // STOP/Teach footer so the jog buttons are always on screen (the DRO
         // was pushing the pad below the fold when everything scrolled).
         <>
-          <ScrollView
-            style={styles.scroll}
-            contentContainerStyle={[styles.scrollContent, wideContent]}
-            showsVerticalScrollIndicator={false}
-            keyboardShouldPersistTaps="handled"
+          {/* Fixed top — config and the DRO stay put (no tiny scroll) while jogging; the pad gets
+              the rest of the screen. No 3D view here: in portrait it just covers the jog pad. */}
+          <View
+            style={[styles.narrowTop, wideContent]}
+            onLayout={e => setTopH(e.nativeEvent.layout.height)}
           >
-            {configGrid}
-            {pointsTrigger}
-            {droInline}
-          </ScrollView>
-          <View style={styles.pinnedPad}>{jogPad}</View>
-          {stopTeach(false)}
+            {configMobile}
+            {droSection}
+          </View>
+          <View style={styles.narrowPadArea}>
+            <JogPad
+              jogMode={mode}
+              selectedSpeed={selectedSpeed}
+              speedOverrides={jogSpeeds}
+              padStyle={padStyle}
+              maxHeight={padMaxH}
+            />
+          </View>
+          <View onLayout={e => setFootH(e.nativeEvent.layout.height)}>{stopTeach(false)}</View>
           {pointsModal}
         </>
       )}
+
+      <PointActionSheet point={pick3d.point} onClose={pick3d.close} speed={moveSpeed} />
+      <ArrayCellSheet cell={pick3d.cell} onClose={pick3d.close} speed={moveSpeed} />
 
       {/* ── Teach modal ── */}
       <Modal
@@ -1086,6 +1400,16 @@ export default function JogScreen() {
                 />
               </FormRow>
             ))}
+
+            <FormRow label="DESCRIPTION" style={styles.editRow}>
+              <Input
+                value={editDraft.description}
+                onChangeText={(v) => setEditDraft((d) => ({ ...d, description: v }))}
+                placeholder="What is this point for? (optional)"
+                multiline
+                returnKeyType="done"
+              />
+            </FormRow>
 
             <Divider style={styles.cardSeparator} />
 
@@ -1372,6 +1696,11 @@ const styles = StyleSheet.create({
     paddingBottom: spacing.lg,
     gap: spacing.xl,
   },
+  // Wide: the narrow layout as a fixed-width column, the 3D view / points filling the rest.
+  wideJogCol: { flexShrink: 0, minHeight: 0 },
+  wideJogTop: { gap: spacing.sm },
+  keyHint: { fontSize: 11, color: colors.textFaint, textAlign: "center", paddingTop: spacing.xs },
+  wide3dCol: { flex: 1, minWidth: 0 },
   sideCol: {
     flex: 1,
     minWidth: 290,
@@ -1479,17 +1808,38 @@ const styles = StyleSheet.create({
 
   // ── Grid selector tile (narrow config grid) ───────────────────────────────
   configGrid: {
+    gap: spacing.sm,
+  },
+
+  // Fixed 2-up rows (not flex-wrap) — the column count can't change on a fold resize.
+  gridRow: {
     flexDirection: "row",
-    flexWrap: "wrap",
     gap: spacing.sm,
   },
 
   gridTile: {
-    flexBasis: "48%",
-    flexGrow: 1,
-    minHeight: 44,
-    gap: 4,
-    justifyContent: "center",
+    flex: 1,
+    minWidth: 0,
+    minHeight: 56,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 10,
+  },
+
+  gridTileDisabled: {
+    opacity: 0.5,
+  },
+
+  // Bigger icon on the left, label + value stacked on the right.
+  gridTileIcon: {
+    width: 24,
+    alignItems: "center",
+  },
+
+  gridTileText: {
+    flex: 1,
+    minWidth: 0,
+    gap: 2,
   },
 
   gridTileValueRow: {
@@ -1565,6 +1915,46 @@ const styles = StyleSheet.create({
     justifyContent: "center",
     marginTop: spacing.xs + 2,
   },
+  padStyleToggle: {
+    alignSelf: "stretch",
+  },
+  // Compact mobile config card — tight vertical rhythm between the distinct controls.
+  mobileConfig: {
+    gap: 6,
+    paddingVertical: spacing.sm,
+  },
+  pointsRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+  },
+  pointsRowValue: {
+    marginLeft: "auto",
+    fontSize: 14,
+    fontWeight: "700",
+    color: colors.text,
+  },
+  // Narrow: fixed config/DRO/points block so nothing in the top section scrolls.
+  narrowTop: {
+    paddingHorizontal: spacing.sm + 2,
+    paddingTop: spacing.sm + 2,
+    gap: spacing.sm,
+  },
+  // Narrow: the jog pad takes the remaining space between the fixed top and the footer.
+  // minHeight:0 lets this flex child actually shrink below its content (defeating the CSS
+  // flexbox min-height:auto rule), so its measured height is the real available space and the
+  // pad scales to fit it instead of overflowing onto the DRO/points above.
+  narrowPadArea: {
+    flex: 1,
+    minHeight: 0,
+    overflow: "hidden",
+    justifyContent: "center",
+    alignItems: "center",
+  },
+  // DRO section beneath the mobile config grid.
+  droCard: {
+    marginTop: spacing.sm,
+  },
   // Narrow: keeps the pad on screen above the STOP/Teach footer while the
   // config/DRO/points scroll behind it.
   pinnedPad: {
@@ -1581,7 +1971,8 @@ const styles = StyleSheet.create({
   bottomRow: {
     flexDirection: "row",
     gap: spacing.sm + 2,
-    paddingHorizontal: spacing.md,
+    // Match the narrow config gutter so STOP/Teach line up with the cards above.
+    paddingHorizontal: spacing.sm + 2,
     paddingTop: spacing.sm + 2,
     paddingBottom: spacing.md + 2,
     backgroundColor: colors.background,
@@ -1634,6 +2025,66 @@ const styles = StyleSheet.create({
   pointsCard: {
     flex: 1,
     overflow: "hidden",
+  },
+
+  // ── Live 3D view ──
+  sidePanel: {
+    flex: 1,
+    gap: spacing.sm,
+  },
+  cell3dCard: {
+    flex: 1,
+    overflow: "hidden",
+  },
+  cell3dFill: {
+    flex: 1,
+  },
+  cell3dCollapsible: {
+    overflow: "hidden",
+  },
+  cell3dPadTop: {
+    alignSelf: "stretch",
+    flex: 1,
+    // Low floor so a short (landscape tablet) viewport can shrink the 3D view to keep the pad and
+    // STOP/Teach on screen; on taller viewports it shares the leftover height with the pad area.
+    minHeight: 160,
+  },
+  // Two-column pad column: the 3D card on top, the pad + STOP/Teach anchored at the bottom.
+  padColTwo: {
+    justifyContent: "flex-start",
+    gap: spacing.lg,
+  },
+  // The pad's slot in the two-column layout: flexes to share leftover height with the 3D view, and
+  // clips rather than overflowing so STOP/Teach beneath it is never pushed off the bottom.
+  twoColPadArea: {
+    flex: 1,
+    minHeight: 0,
+    alignSelf: "stretch",
+    overflow: "hidden",
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  // Short (landscape phone): scrolling config column + fixed pad column.
+  shortRow: {
+    flex: 1,
+    flexDirection: "row",
+    paddingHorizontal: spacing.md,
+    paddingTop: spacing.sm,
+    gap: spacing.md,
+  },
+  shortPadCol: {
+    gap: spacing.sm,
+  },
+  shortPadArea: {
+    flex: 1,
+    minHeight: 0,
+    overflow: "hidden",
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  padStack: {
+    alignItems: "center",
+    gap: spacing.xl,
   },
 
   pointsHeader: {
@@ -1718,7 +2169,8 @@ const styles = StyleSheet.create({
   },
 
   dialog: {
-    width: 300,
+    width: "90%",
+    maxWidth: 440,
     maxHeight: 600,
     backgroundColor: colors.surface,
     borderRadius: radii.xl,
@@ -1779,11 +2231,26 @@ const styles = StyleSheet.create({
     color: colors.text,
   },
 
+  pointMeta: {
+    flexDirection: "row",
+    justifyContent: "space-between",
+    alignItems: "baseline",
+    gap: spacing.sm,
+    marginTop: 2,
+  },
+
   pointCoords: {
     ...type.mono,
     fontSize: 12,
     color: colors.textFaint,
-    marginTop: 2,
+    flexShrink: 1,
+  },
+
+  pointDistance: {
+    ...type.mono,
+    fontSize: 12,
+    fontWeight: "600",
+    color: colors.accent,
   },
 
   emptyText: {
