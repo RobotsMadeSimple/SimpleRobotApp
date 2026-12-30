@@ -18,7 +18,8 @@ function SvgFigure({ fig, width }: { fig: ManualFigure; width: number }) {
 }
 
 function ScreenImage({ source, width }: { source: ImageSourcePropType; width: number }) {
-  const resolved = Image.resolveAssetSource?.(source as never) as { width?: number; height?: number } | undefined;
+  // On the web there is no resolveAssetSource: the bundled source itself carries the size.
+  const resolved = (Image.resolveAssetSource?.(source as never) ?? source) as { width?: number; height?: number } | undefined;
   const [aspect, setAspect] = useState(resolved?.width && resolved?.height ? resolved.width / resolved.height : 16 / 10);
   return (
     <Image
@@ -42,6 +43,7 @@ export const DocFigure = memo(function DocFigure({ src, alt, title, maxWidth }: 
 }) {
   const [w, setW] = useState(0);
   const [zoom, setZoom] = useState(false);
+  const close = () => setZoom(false);
   const win = useWindowDimensions();
   const insets = useSafeAreaInsets();
   const fig = /\.svg$/i.test(src.split(/[?#]/)[0]) ? figureFor(src) : undefined;
@@ -74,18 +76,24 @@ export const DocFigure = memo(function DocFigure({ src, alt, title, maxWidth }: 
       </Pressable>
       {!!caption && <Text style={styles.caption}>{caption}</Text>}
 
-      <Modal visible={zoom} transparent animationType="fade" onRequestClose={() => setZoom(false)} statusBarTranslucent>
+      <Modal visible={zoom} transparent animationType="fade" onRequestClose={close} statusBarTranslucent>
         <View style={[styles.zoomBackdrop, { paddingTop: insets.top + spacing.sm }]}>
-          <View style={styles.zoomBar}>
+          <Pressable style={styles.zoomBar} onPress={close} accessible={false}>
             <Text style={styles.zoomTitle} numberOfLines={1}>{caption}</Text>
-            <Pressable onPress={() => setZoom(false)} hitSlop={12} accessibilityRole="button" accessibilityLabel="Close figure" style={styles.zoomClose}>
+            <Pressable onPress={close} hitSlop={12} accessibilityRole="button" accessibilityLabel="Close figure" style={styles.zoomClose}>
               <X size={20} color={colors.onSurfaceDark} />
             </Pressable>
-          </View>
-          <ScrollView style={{ flex: 1 }} contentContainerStyle={styles.zoomContent} maximumZoomScale={4} minimumZoomScale={1} centerContent>
-            <ScrollView horizontal contentContainerStyle={{ alignItems: "center", flexGrow: 1, justifyContent: "center" }}>
-              <View style={styles.zoomFrame}>{render(zoomW)}</View>
-            </ScrollView>
+          </Pressable>
+          {/* The empty area around the figure closes it. The pressables sit inside the scroll views, so
+              dragging still pans, and the figure has its own so a tap on it does nothing. */}
+          <ScrollView style={{ flex: 1 }} contentContainerStyle={{ flexGrow: 1 }} maximumZoomScale={4} minimumZoomScale={1} centerContent>
+            <Pressable style={styles.zoomContent} onPress={close} accessible={false}>
+              <ScrollView horizontal style={{ flexGrow: 0 }} contentContainerStyle={{ flexGrow: 1 }}>
+                <Pressable style={styles.zoomRow} onPress={close} accessible={false}>
+                  <Pressable style={styles.zoomFrame} onPress={() => {}} accessible={false}>{render(zoomW)}</Pressable>
+                </Pressable>
+              </ScrollView>
+            </Pressable>
           </ScrollView>
         </View>
       </Modal>
@@ -115,5 +123,6 @@ const styles = StyleSheet.create({
   zoomTitle: { flex: 1, color: colors.onSurfaceDark, fontSize: 14, fontWeight: "600" },
   zoomClose: { padding: 4 },
   zoomContent: { flexGrow: 1, justifyContent: "center", paddingBottom: spacing.xxl },
+  zoomRow: { flexGrow: 1, alignItems: "center", justifyContent: "center" },
   zoomFrame: { backgroundColor: colors.surface, borderRadius: radii.md, overflow: "hidden", margin: spacing.lg },
 });

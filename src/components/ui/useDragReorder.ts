@@ -6,7 +6,7 @@ type DragState = { id: string; fromIndex: number; toIndex: number };
  * Drag-bar reordering for a vertical list (pair with `DragHandle`). Rows report their height with
  * `onRowLayout`; the drop slot follows the finger by row heights, and `onDrop` gets the moved order.
  */
-export function useDragReorder<T extends { id: string }>(items: T[], onDrop: (next: T[]) => void) {
+export function useDragReorder<T extends { id: string }>(items: T[], onDrop: (next: T[], movedId: string) => void) {
   const [drag, setDrag] = useState<DragState | null>(null);
   const dragRef    = useRef<DragState | null>(null);
   const rowHeights = useRef<Map<string, number>>(new Map());
@@ -50,7 +50,7 @@ export function useDragReorder<T extends { id: string }>(items: T[], onDrop: (ne
     const next = [...itemsRef.current];
     const [m] = next.splice(d.fromIndex, 1);
     next.splice(d.toIndex, 0, m);
-    dropRef.current(next);
+    dropRef.current(next, id);
   }
 
   return {

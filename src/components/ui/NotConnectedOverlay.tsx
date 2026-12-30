@@ -1,4 +1,5 @@
 import { Button, buttonTextColor, colors } from "@/src/components/ui/kit";
+import { useConnectingSeconds } from "@/src/connections/connectingTime";
 import { setSelectedRobot } from "@/src/connections/robotState";
 import type { RobotInfo } from "@/src/models/robotModels";
 import { robotImage, robotTypeLabel } from "@/src/models/robotTypes";
@@ -6,7 +7,6 @@ import { useConnected, useSelectedRobot } from "@/src/providers/RobotProvider";
 import { robotClient } from "@/src/services/RobotConnectService";
 import { router } from "expo-router";
 import { ArrowLeftRight, RotateCw, WifiOff } from "lucide-react-native";
-import { useEffect, useState } from "react";
 import { ActivityIndicator, Image, Pressable, StyleSheet, Text, View } from "react-native";
 
 /** After this long trying, suggest what to check. */
@@ -32,27 +32,14 @@ export function NotConnectedOverlay() {
 
   return (
     <View style={styles.overlay} pointerEvents="box-none">
-      {robot ? <ConnectingCard key={`${robot.ipAddress}:${robot.port}`} robot={robot} /> : <NoRobotCard />}
+      {robot ? <ConnectingCard robot={robot} /> : <NoRobotCard />}
     </View>
   );
 }
 
 function ConnectingCard({ robot }: { robot: RobotInfo }) {
-  // Seconds since this robot started (re)connecting; restarts on retry (and per robot: the card is
-  // keyed by address).
-  const [since, setSince] = useState(() => Date.now());
-  const [now, setNow] = useState(() => Date.now());
-  useEffect(() => {
-    const t = setInterval(() => setNow(Date.now()), 1000);
-    return () => clearInterval(t);
-  }, []);
-  const seconds = Math.max(0, Math.floor((now - since) / 1000));
+  const seconds = useConnectingSeconds();
   const slow = seconds >= SLOW_CONNECT_S;
-
-  function retry() {
-    setSince(Date.now());
-    robotClient.connectTo(robot);
-  }
 
   const typeLabel = robotTypeLabel(robot.robotType);
 
@@ -80,7 +67,7 @@ function ConnectingCard({ robot }: { robot: RobotInfo }) {
 
       <View style={styles.actions}>
         <Button label="Retry now" variant="secondary" size="sm" style={styles.action}
-          icon={<RotateCw size={15} color={buttonTextColor("secondary")} />} onPress={retry} />
+          icon={<RotateCw size={15} color={buttonTextColor("secondary")} />} onPress={() => robotClient.connectTo(robot)} />
         <Button label="Change robot" variant="primary" size="sm" style={styles.action}
           icon={<ArrowLeftRight size={15} color={buttonTextColor("primary")} />} onPress={changeRobot} />
       </View>

@@ -110,7 +110,7 @@ export function PageHeader({ title, subtitle, right, crumbs, backTo, connection 
                     ) : (
                       <Pressable onPress={() => goCrumb(crumb.href!)} hitSlop={6}>
                         {({ hovered }: { hovered?: boolean }) => (
-                          <Text style={[styles.crumb, hovered && styles.crumbHover]} numberOfLines={1}>
+                          <Text style={[styles.crumb, styles.crumbAncestor, hovered && styles.crumbHover]} numberOfLines={1}>
                             {crumb.label}
                           </Text>
                         )}
@@ -175,6 +175,7 @@ const styles = StyleSheet.create({
   crumbItemLast: { flexShrink: 1, minWidth: 0 },
   crumbSep:  { color: colors.textFaint, fontSize: 16, marginHorizontal: spacing.sm },
   crumb:     { color: colors.textMuted, fontSize: 16, fontWeight: "600" },
+  crumbAncestor: { maxWidth: 220 }, // a long program name must leave room for the page title
   crumbHover:   { color: colors.accent },
   crumbCurrent: { color: colors.text, fontSize: 18, fontWeight: "700" },
   wideSubtitle: { flex: 1, minWidth: 0 },

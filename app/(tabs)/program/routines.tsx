@@ -2,7 +2,7 @@ import { DeleteIconButton } from "@/src/components/ui/DeleteIconButton";
 import { NotConnectedOverlay } from "@/src/components/ui/NotConnectedOverlay";
 import { ProgramListLayout, SortState, bySort, defaultSort, relativeTime } from "@/src/components/ui/ProgramListLayout";
 import { BuiltProgram } from "@/src/models/robotModels";
-import { useBuiltPrograms } from "@/src/providers/RobotProvider";
+import { useBuiltPrograms, useBuiltProgramsLoaded, useConnected } from "@/src/providers/RobotProvider";
 import { robotClient } from "@/src/services/RobotConnectService";
 import { usePushOnce } from "@/src/hooks/usePushOnce";
 import { Box, Clock, Repeat2 } from "lucide-react-native";
@@ -18,6 +18,8 @@ const ROUTINE_TINT = accents.purple;
 export default function RoutinesScreen() {
   const pushOnce = usePushOnce();
   const allPrograms = useBuiltPrograms();
+  const programsLoaded = useBuiltProgramsLoaded();
+  const connected = useConnected();
   const [search, setSearch] = useState("");
   const [sort, setSort]     = useState<SortState>(defaultSort());
 
@@ -71,6 +73,7 @@ export default function RoutinesScreen() {
       sort={sort}
       onSortChange={setSort}
       isEmpty={routines.length === 0}
+      loading={connected && !programsLoaded}
       hasResults={filtered.length > 0}
       emptyIcon={<Box size={32} color={colors.textFaint} />}
       emptyTitle="No Routines"

@@ -1,4 +1,4 @@
-import { ExpressionSymbols, ProgramVariable } from "@/src/models/robotModels";
+import { ExpressionSymbols, POINT_AXES, ProgramVariable } from "@/src/models/robotModels";
 
 export type CompletionKind = "variable" | "property" | "io" | "function";
 
@@ -42,7 +42,10 @@ export function completionsAt(
       items.push({ kind, label: `$${name}`, insert: `$${name}`, detail, computed: computed || undefined });
     };
     localVariables.forEach(v => add("variable", v.name,
-      v.description ?? (v.isComputed ? v.valueExpression : undefined), v.isComputed));
+      v.description ?? (v.isComputed ? v.valueExpression : v.isPoint ? "point" : undefined), v.isComputed));
+    // A point's axes, once its name is typed.
+    localVariables.filter(v => v.isPoint && (prefix === v.name.toLowerCase() || prefix.startsWith(`${v.name.toLowerCase()}.`)))
+      .forEach(v => POINT_AXES.forEach(a => add("variable", `${v.name}.${a}`, `${a.toUpperCase()} of the point`)));
     symbols?.variables.forEach(v => add("variable", v.name,
       v.kind === "computed" ? (v.expression ?? "computed") : v.isGlobal ? "global" : undefined,
       v.kind === "computed"));
@@ -99,7 +102,7 @@ export function referencedNames(expression: string): string[] {
  * answer everywhere.
  */
 export function isExpressionText(text: string): boolean {
-  return /[${}+*\/\(\)<>=!&|]/.test(text)
+  return /[${}+*\/×÷−\(\)<>=!&|]/.test(text)
     || /\b(?:and|or|not)\b/i.test(text)
     || (text.includes("-") && !/^-?\d*\.?\d*$/.test(text.trim()));
 }

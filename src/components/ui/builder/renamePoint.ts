@@ -14,6 +14,8 @@ export function renameProgramPointInSteps(steps: ProgramStep[], pointId: string,
   return steps.map(root => mapStepTree(root, s => {
     let out = s;
     if (s.pointId === pointId && s.pointName !== newName) out = { ...out, pointName: newName };
+    // A point variable set from a saved point carries the point's name as its value too.
+    if (s.type === "SetVariable" && s.pointId === pointId && s.variableExpr !== newName) out = { ...out, variableExpr: newName };
     const via = s as ProgramStep & { viaPointId?: string; viaPointName?: string };
     if (via.viaPointId === pointId && via.viaPointName !== newName) {
       out = { ...out, viaPointName: newName } as ProgramStep;

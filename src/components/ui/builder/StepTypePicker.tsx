@@ -14,9 +14,9 @@ import { PluginStepContribution, StepType } from "@/src/models/robotModels";
 import {
   BACKGROUND_RESTRICTED,
   PLUGIN_CATEGORY,
-  STEP_CATEGORIES,
+  PICKER_CATEGORIES,
   STEP_THEME,
-  STEP_TYPES,
+  PICKER_STEP_TYPES,
   STEP_TYPE_MAP,
   StepCategory,
   StepCategoryKey,
@@ -49,6 +49,14 @@ import { usePluginContributions } from "./usePluginContributions";
 // steps, greyed with a "not running" hint, so a program can be written before
 // the plugin is started.
 
+/**
+ * The width of one tile in a row of `cols`. The measured grid width is rounded to whole screen pixels,
+ * sometimes up, so an exact share can be a hair too wide and drop the last tile onto the next row:
+ * the 1 keeps clear of that.
+ */
+export const pickerTileWidth = (gridWidth: number, cols: number) =>
+  (gridWidth - 1 - spacing.sm * (cols - 1)) / cols;
+
 export function StepTypePicker({
   visible,
   onPick,
@@ -74,8 +82,11 @@ export function StepTypePicker({
   const isWide = paneLayout !== "single";
   // 2 columns narrow, 3 columns on split (foldables/tablets), 4 on desktop.
   const cols = paneLayout === "desktop" ? 4 : paneLayout === "split" ? 3 : 2;
-  const GAP = spacing.sm;
-  const tileWidth = (gridWidth - GAP * (cols - 1)) / cols;
+  const tileWidth = pickerTileWidth(gridWidth, cols);
+  // The categories take whichever column count fills their last row (8 → 4 × 2, 9 with plugins → 3 × 3).
+  const catCount = PICKER_CATEGORIES.length + (pluginSteps.length > 0 ? 1 : 0);
+  const catCols = isWide ? [cols, 4, 3].find(n => catCount % n === 0) ?? cols : cols;
+  const catTileWidth = pickerTileWidth(gridWidth, catCols);
 
   useEffect(() => {
     if (visible) { setSearch(""); setActiveCat(null); setActivePlugin(null); }
@@ -99,7 +110,7 @@ export function StepTypePicker({
   const searchResults = useMemo(() => {
     if (!q) return null;
     // Category label is searchable too, so typing "vision" or "flow" finds the group.
-    return STEP_TYPES.filter(s =>
+    return PICKER_STEP_TYPES.filter(s =>
       s.label.toLowerCase().includes(q) ||
       s.desc.toLowerCase().includes(q) ||
       categoryForStep(s.type).label.toLowerCase().includes(q)
@@ -118,7 +129,7 @@ export function StepTypePicker({
 
   const activeCategory = activeCat === "plugins"
     ? (pluginSteps.length > 0 ? PLUGIN_CATEGORY : null)
-    : activeCat ? STEP_CATEGORIES.find(c => c.key === activeCat) ?? null : null;
+    : activeCat ? PICKER_CATEGORIES.find(c => c.key === activeCat) ?? null : null;
   const selectedGroup = activePlugin ? pluginGroups.find(g => g.pluginId === activePlugin) ?? null : null;
   const resultCount = (searchResults?.length ?? 0) + pluginResults.length;
 
@@ -171,7 +182,7 @@ export function StepTypePicker({
     );
   }
 
-  function renderBlockTile(s: typeof STEP_TYPES[0], opts?: { showCategory?: boolean }) {
+  function renderBlockTile(s: typeof PICKER_STEP_TYPES[0], opts?: { showCategory?: boolean }) {
     const theme      = STEP_THEME[s.type] ?? STEP_THEME["MoveL"];
     const cat        = categoryForStep(s.type);
     const restricted = isBackgroundMode && BACKGROUND_RESTRICTED.has(s.type);
@@ -212,7 +223,7 @@ export function StepTypePicker({
     return (
       <TouchableOpacity
         key={cat.key}
-        style={[pt.catTile, { width: tileWidth }]}
+        style={[pt.catTile, { width: catTileWidth }]}
         onPress={() => { setActiveCat(cat.key); setActivePlugin(null); }}
         activeOpacity={0.7}
         accessibilityRole="button"
@@ -324,7 +335,7 @@ export function StepTypePicker({
               // Default view: the eight categories as a grid, so the whole
               // vocabulary is visible at a glance and one tap opens a family.
               <View style={pt.grid}>
-                {STEP_CATEGORIES.map(cat => renderCategoryTile(cat))}
+                {PICKER_CATEGORIES.map(cat => renderCategoryTile(cat))}
                 {pluginSteps.length > 0 && renderCategoryTile(PLUGIN_CATEGORY)}
               </View>
             )}

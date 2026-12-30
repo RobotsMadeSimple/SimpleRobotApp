@@ -34,6 +34,7 @@ export const ROUTE_LABELS: Record<string, string> = {
 
   // Control
   jog: "Jog & Teach",
+  gamepad: "Gamepad",
 
   // I/O
   auxiliary:         "Aux Axis",
@@ -47,6 +48,7 @@ export const ROUTE_LABELS: Record<string, string> = {
   // Space
   grids:        "Grids",
   "grid-edit":  "Edit Grid",
+  "local-teach": "Calibrate Local",
   "grid-teach": "Teach Grid",
   stacks:       "Stacks",
   "stack-edit": "Edit Stack",

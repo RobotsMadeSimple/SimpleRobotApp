@@ -3,7 +3,6 @@ import {
   colors,
   PageHeader,
   spacing,
-  type,
 } from "@/src/components/ui/kit";
 import {
   EditorCard,
@@ -11,7 +10,6 @@ import {
   FieldHint,
   FieldLabel,
   SectionHeading,
-  TeachButton,
 } from "@/src/components/space/EditorCard";
 import {
   EMPTY_OFFSET_DRAFT,
@@ -23,37 +21,12 @@ import {
 } from "@/src/components/space/OffsetFields";
 import { SpaceEditLayout, SpacePreview3D } from "@/src/components/space/space3d";
 import type { Cell3DPreview } from "@/src/components/ui/cell3d/bridge";
-import { useLocals, useRobotStatus } from "@/src/providers/RobotProvider";
+import { useLocals } from "@/src/providers/RobotProvider";
 import { robotClient } from "@/src/services/RobotConnectService";
 import { router, useLocalSearchParams } from "expo-router";
+import { Crosshair } from "lucide-react-native";
 import { useMemo, useState } from "react";
 import { KeyboardAvoidingView, Platform, StyleSheet, Text, View } from "react-native";
-
-type Pose = { x: number; y: number; z: number; rx: number; ry: number; rz: number };
-
-/**
- * Teach reads the live position on its own, so the ~20Hz status broadcast re-renders only this
- * button and the pose line below, not the form fields.
- */
-function TeachFromPositionButton({ onTeach }: { onTeach: (p: Pose) => void }) {
-  const status = useRobotStatus();
-  return (
-    <TeachButton
-      onPress={() => onTeach({ x: status.x, y: status.y, z: status.z, rx: status.rx, ry: status.ry, rz: status.rz })}
-    />
-  );
-}
-
-function LivePose() {
-  const status = useRobotStatus();
-  return (
-    <Text style={s.poseText}>
-      Now {status.x.toFixed(1)}, {status.y.toFixed(1)}, {status.z.toFixed(1)}
-      {"  ·  R "}
-      {status.rx.toFixed(1)}°, {status.ry.toFixed(1)}°, {status.rz.toFixed(1)}°
-    </Text>
-  );
-}
 
 /**
  * Local editor — name, description and offset of one local coordinate frame. Route param `id`
@@ -77,15 +50,6 @@ export default function LocalEditPage() {
   }
 
   const set = (fields: Partial<OffsetDraft>) => setDraft(d => ({ ...d, ...fields }));
-
-  const teach = (p: Pose) => set({
-    x:  String(+p.x.toFixed(3)),
-    y:  String(+p.y.toFixed(3)),
-    z:  String(+p.z.toFixed(3)),
-    rx: String(+p.rx.toFixed(3)),
-    ry: String(+p.ry.toFixed(3)),
-    rz: String(+p.rz.toFixed(3)),
-  });
 
   const name = draft.name.trim();
   const nameClash = !!name && locals.some(l => l.name === name && l.id !== existing?.id);
@@ -142,24 +106,23 @@ export default function LocalEditPage() {
     </FieldGroup>
   );
 
-  // The offset, with Teach right beside it since teaching from the current position fills it in.
+  // The offset, with the calibration wizard that works it out from a few touched points.
   const offset = (
     <FieldGroup>
       <SectionHeading
         title="Offset"
         unit="mm / °"
         tip="Where this frame's origin sits in world coordinates, and how it is rotated. Points measured while the local is active are relative to it."
-        action={<TeachFromPositionButton onTeach={teach} />}
       />
       <OffsetGrid draft={draft} axes={["x", "y", "z", "rx", "ry", "rz"]} onChange={(a, v) => set({ [a]: v })} />
-      <View style={s.hintBlock}>
-        <FieldHint>
-          {isNew
-            ? "Teach takes the robot's current position as the frame's origin, or enter it by hand."
-            : "Teach replaces the offset and rotation with the robot's current position when you save."}
-        </FieldHint>
-        <LivePose />
-      </View>
+      <FieldHint>The wizard works these out from a few points you touch with the robot, or enter them by hand.</FieldHint>
+      <Button
+        variant="secondary"
+        label={isNew ? "Calibrate with the wizard" : "Recalibrate with the wizard"}
+        icon={<Crosshair size={16} color={colors.textSecondary} />}
+        onPress={() => (existing ? router.push(`/space/local-teach?id=${encodeURIComponent(existing.id!)}`)
+          : router.replace(name ? `/space/local-teach?name=${encodeURIComponent(name)}` : "/space/local-teach"))}
+      />
     </FieldGroup>
   );
 
@@ -195,7 +158,5 @@ const s = StyleSheet.create({
   row:         { flexDirection: "row", gap: spacing.lg, alignItems: "flex-start" },
   fieldsCol:   { width: 420 },
   viewerCol:   { flex: 1, minWidth: 0 },
-  poseText: { ...type.mono, fontSize: 12, color: colors.textFaint },
-  hintBlock: { gap: spacing.xs },
   error: { fontSize: 12, color: colors.danger, marginTop: spacing.xs },
 });

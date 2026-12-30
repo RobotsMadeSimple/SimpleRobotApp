@@ -22,7 +22,10 @@ import {
 import { router } from "expo-router";
 import { useIsWide } from "@/src/components/ui/responsive";
 import { appAlert } from "@/src/components/ui/AppAlert";
+import type { GcodeAxisFields } from "@/src/models/robotModels";
+import { gcodeAxisName, GcodeAxisSheet, useGcodeAxes } from "@/src/components/ui/gcode/GcodeAxisSheet";
 import { EstopConfigSection } from "@/src/components/ui/safety/EstopConfigSection";
+import { useConnected } from "@/src/providers/RobotProvider";
 import { robotClient } from "@/src/services/RobotConnectService";
 import {
   Activity,
@@ -33,12 +36,14 @@ import {
   Home,
   MoveHorizontal,
   MoveVertical,
+  Move3d,
   RotateCcw,
   Ruler,
   ShieldAlert,
+  Flame,
   Zap,
 } from "lucide-react-native";
-import { useEffect, useState } from "react";
+import { Fragment, useEffect, useState } from "react";
 import {
   Modal,
   StyleSheet,
@@ -106,6 +111,15 @@ type RobotConfig = {
   // G-code
   gcodeSpindleOutputType: string;
   gcodeSpindleOutputPin: number;
+  // Missing on a controller from before M7 and M9 switched an output.
+  gcodeCoolantOutputType?: string;
+  gcodeCoolantOutputPin?: number;
+  /** What A turns in G-code; missing on an older controller. */
+  joint4Separate?: boolean;
+  gcodeAxisDeviceId?: string;
+  gcodeAxisIndex?: number;
+  gcodeAxisMaxSpeed?: number;
+  gcodeAxisAccel?: number;
   gcodeRapidSpeed: number;
   gcodeDefaultFeed: number;
   gcodeArcToleranceMm: number;
@@ -224,9 +238,14 @@ export default function ConfigureRobot() {
   const [confirmReset, setConfirmReset] = useState<null | "motorSetup" | "all">(null);
   const [resetting, setResetting] = useState(false);
 
+  // On every connect: the page may open before the robot has, or stay open over a restart.
+  const connected = useConnected();
+  const gcodeAxes = useGcodeAxes();
+  const [choosingAxis, setChoosingAxis] = useState(false);
   useEffect(() => {
+    if (!connected) return;
     robotClient.getRobotConfig().then(setConfig).catch(() => {});
-  }, []);
+  }, [connected]);
 
   // Reset to defaults on the controller, then re-pull the resulting config so the
   // page reflects exactly what was applied. "all" is refused while moving/homing.
@@ -272,11 +291,23 @@ export default function ConfigureRobot() {
     try { await robotClient.setRobotConfig({ jointLimitsEnabled: next }); } catch {}
   }
 
-  async function setSpindleType(type: string) {
+  async function setGcodeOutput(key: "gcodeSpindleOutputType" | "gcodeCoolantOutputType", type: string) {
     if (!config) return;
-    setConfig({ ...config, gcodeSpindleOutputType: type });
-    try { await robotClient.setRobotConfig({ gcodeSpindleOutputType: type }); } catch {}
+    setConfig({ ...config, [key]: type });
+    try { await robotClient.setRobotConfig({ [key]: type }); } catch {}
   }
+
+  const gcodeAxis: GcodeAxisFields = config?.gcodeAxisDeviceId
+    ? { gcodeAxis: "aux", auxDeviceId: config.gcodeAxisDeviceId, auxAxisIndex: config.gcodeAxisIndex ?? 0 }
+    : { gcodeAxis: config?.joint4Separate ? "joint4" : "tool" };
+  async function setGcodeAxis(next: GcodeAxisFields) {
+    const patch = { joint4Separate: next.gcodeAxis === "joint4", gcodeAxisDeviceId: next.auxDeviceId ?? "", gcodeAxisIndex: next.auxAxisIndex ?? 0 };
+    await robotClient.setRobotConfig(patch);
+    setConfig(c => (c ? { ...c, ...patch } : c));
+  }
+  // Programs can choose an auxiliary axis themselves, so its limits matter whenever there is one.
+  const auxUnits = [gcodeAxes.aux.some(a => !a.linear) && "°", gcodeAxes.aux.some(a => a.linear) && "mm"].filter(Boolean) as string[];
+  const auxPer = (per: string) => (auxUnits.length ? auxUnits : ["°"]).map(u => `${u}/${per}`).join(" or ");
 
   async function toggleGcodeTcp() {
     if (!config) return;
@@ -360,7 +391,7 @@ export default function ConfigureRobot() {
         <SectionHeader
           title="Driver Board"
           icon={Cpu}
-          right={<InfoTip text="The board that drives the motors. STB4100 is the USB motion controller. Serial board is an Arduino-class board (an Anet 3D printer board, or an Uno with a CNC Shield) running the StepStreamDriver firmware from SimpleArduino — the controller finds it on its own over USB. The controller switches boards when it next starts." />}
+          right={<InfoTip text="The board that drives the motors. STB4100 is the USB motion controller. Serial board is an Arduino-class board, like an Uno with a CNC Shield, running the StepStreamDriver firmware from SimpleArduino — the controller finds it on its own over USB. The controller switches boards when it next starts." />}
         />
         <Card>
           <View style={styles.profileBlock}>
@@ -373,7 +404,7 @@ export default function ConfigureRobot() {
               {driverChanged
                 ? "Saved. Restart the controller to switch boards."
                 : (config?.motionDriver ?? "STB4100") === "SerialStepper"
-                  ? "Anet board or Uno + CNC Shield over USB serial."
+                  ? "Uno + CNC Shield over USB serial."
                   : "STB4100 USB motion controller."}
             </Text>
           </View>
@@ -845,65 +876,98 @@ export default function ConfigureRobot() {
         <SectionHeader
           title="G-code"
           icon={FileCode}
-          right={<InfoTip text="Settings for running G-code files, the G-code Program step, and the live TCP/WebSocket streams. Spindle output routes M3/M4/M5. Rapid is the G0 speed; feed is the fallback when a G1 has no F word. TCP port changes need a controller restart." />}
+          right={<InfoTip text="M3, M4 and M5 switch the spindle or laser output. M7, M8 and M9 switch the coolant or torch output: use it for whatever your G-code turns on with M7, such as a welding torch. The A axis is what an A or C word moves: the tool, joint 4 as an axis of its own, or an auxiliary axis such as a turntable or a rail. It moves together with the robot, and each program can choose its own. Rapid speed is for G0 moves; the default feed is used until the G-code gives an F. Path tolerance is how far the robot may cut a corner on curves so it can keep moving. The network stream lets a G-code sender on another computer drive the robot live: anyone on the network can use it, so leave it off unless you need it. Changes to the stream need a controller restart." />}
         />
-        <Card padded={false}>
-          <ConfigRow
-            icon={<Zap size={16} color={colors.warning} />}
-            tileBg={colors.warningSoft}
-            label="Spindle Output"
-            right={
-              <SegmentedControl
-                options={[{ label: "None", value: "none" }, { label: "STB", value: "stb" }, { label: "Relay", value: "relay" }]}
-                value={config?.gcodeSpindleOutputType ?? "none"}
-                onChange={setSpindleType}
-                size="sm"
-                style={{ minWidth: 190 }}
-              />
-            }
-          />
-          {config && config.gcodeSpindleOutputType !== "none" && (
+        <Card>
+          {([
+            ["Spindle / Laser", "Spindle Output Pin", "gcodeSpindleOutputType", "gcodeSpindleOutputPin", Zap],
+            ["Coolant / Torch", "Coolant Output Pin", "gcodeCoolantOutputType", "gcodeCoolantOutputPin", Flame],
+          ] as const).map(([label, pinLabel, typeKey, pinKey, Icon]) => {
+            const type = config?.[typeKey];
+            if (config && type === undefined) return null;
+            return (
+              <Fragment key={typeKey}>
+                <ConfigRow
+                  icon={<Icon size={16} color={colors.warning} />}
+                  tileBg={colors.warningSoft}
+                  label={label}
+                  right={
+                    <SegmentedControl
+                      options={[{ label: "None", value: "none" }, { label: "STB", value: "stb" }, { label: "Relay", value: "relay" }]}
+                      value={type ?? "none"}
+                      onChange={v => setGcodeOutput(typeKey, v)}
+                      size="sm"
+                      style={{ minWidth: 160 }}
+                    />
+                  }
+                />
+                {config && type !== "none" && (
+                  <ConfigRow
+                    icon={<Hash size={16} color={accents.purple} />}
+                    tileBg={accents.purpleSoft}
+                    label={pinLabel}
+                    value={`${config[pinKey]}`}
+                    onPress={() => setEditing({
+                      label: pinLabel, type: "number",
+                      numKey: pinKey, numText: String(config[pinKey]),
+                      placeholder: "1", dirValue: 1,
+                    })}
+                  />
+                )}
+              </Fragment>
+            );
+          })}
+          {config?.gcodeAxisDeviceId !== undefined && (
             <ConfigRow
-              icon={<Hash size={16} color={accents.purple} />}
+              icon={<Move3d size={16} color={accents.purple} />}
               tileBg={accents.purpleSoft}
-              label="Spindle Output Pin"
-              value={`${config.gcodeSpindleOutputPin}`}
-              onPress={() => setEditing({
-                label: "Spindle Output Pin", type: "number",
-                numKey: "gcodeSpindleOutputPin", numText: String(config.gcodeSpindleOutputPin),
-                placeholder: "1", dirValue: 1,
-              })}
+              label="A Axis"
+              value={gcodeAxisName(gcodeAxis, gcodeAxes).name}
+              onPress={() => { gcodeAxes.refresh(); setChoosingAxis(true); }}
             />
           )}
+          {config?.gcodeAxisDeviceId !== undefined && (!!config.gcodeAxisDeviceId || gcodeAxes.aux.length > 0) && ([
+            ["A Axis Max Speed", "gcodeAxisMaxSpeed", auxPer("s"), "90"],
+            ["A Axis Acceleration", "gcodeAxisAccel", auxPer("s²"), "360"],
+          ] as const).map(([label, key, unit, placeholder]) => (
+            <ConfigRow
+              key={key}
+              icon={<Gauge size={16} color={accents.purple} />}
+              tileBg={accents.purpleSoft}
+              label={label}
+              value={`${config[key]} ${unit}`}
+              onPress={() => setEditing({ label, type: "number", numKey: key, numText: String(config[key]), unit, placeholder, dirValue: 1 })}
+            />
+          ))}
           <ConfigRow
             icon={<Gauge size={16} color={colors.success} />}
             tileBg={colors.successSoft}
             label="Rapid Speed"
-            value={config ? `${config.gcodeRapidSpeed} u/s` : "—"}
+            value={config ? `${config.gcodeRapidSpeed} mm/s` : "—"}
             onPress={config ? () => setEditing({
               label: "Rapid Speed (G0)", type: "number",
               numKey: "gcodeRapidSpeed", numText: String(config.gcodeRapidSpeed),
-              unit: "u/s", placeholder: "100", dirValue: 1,
+              unit: "mm/s", placeholder: "100", dirValue: 1,
             }) : undefined}
           />
           <ConfigRow
             icon={<Gauge size={16} color={accents.cyan} />}
             tileBg={accents.cyanSoft}
             label="Default Feed"
-            value={config ? `${config.gcodeDefaultFeed} u/s` : "—"}
+            value={config ? `${config.gcodeDefaultFeed} mm/s` : "—"}
             onPress={config ? () => setEditing({
               label: "Default Feed", type: "number",
               numKey: "gcodeDefaultFeed", numText: String(config.gcodeDefaultFeed),
-              unit: "u/s", placeholder: "50", dirValue: 1,
+              unit: "mm/s", placeholder: "50", dirValue: 1,
             }) : undefined}
           />
           <ConfigRow
             icon={<RotateCcw size={16} color={accents.orange} />}
             tileBg={accents.orangeSoft}
-            label="Arc Tolerance"
+            label="Path Tolerance"
             value={config ? `${config.gcodeArcToleranceMm} mm` : "—"}
             onPress={config ? () => setEditing({
-              label: "Arc Tolerance", type: "number",
+              label: "Path Tolerance", type: "number",
               numKey: "gcodeArcToleranceMm", numText: String(config.gcodeArcToleranceMm),
               unit: "mm", placeholder: "0.1", dirValue: 1,
             }) : undefined}
@@ -911,10 +975,10 @@ export default function ConfigureRobot() {
           <ConfigRow
             icon={<FileCode size={16} color={accents.purple} />}
             tileBg={accents.purpleSoft}
-            label="Stream TCP Port"
+            label="Stream Port"
             value={config ? `${config.gcodeStreamTcpPort}` : "—"}
             onPress={config ? () => setEditing({
-              label: "Stream TCP Port", type: "number",
+              label: "Stream Port", type: "number",
               numKey: "gcodeStreamTcpPort", numText: String(config.gcodeStreamTcpPort),
               placeholder: "8500", dirValue: 1,
             }) : undefined}
@@ -922,7 +986,7 @@ export default function ConfigureRobot() {
           <ConfigRow
             icon={<FileCode size={16} color={config?.gcodeStreamTcpEnabled ? colors.success : colors.textFaint} />}
             tileBg={config?.gcodeStreamTcpEnabled ? colors.successSoft : colors.background}
-            label="TCP Stream Enabled"
+            label="Network Stream"
             last
             right={
               <Switch
@@ -1172,6 +1236,7 @@ export default function ConfigureRobot() {
           </View>
         </Modal>
       </Screen>
+      <GcodeAxisSheet visible={choosingAxis} onClose={() => setChoosingAxis(false)} value={gcodeAxis} axes={gcodeAxes} onChoose={setGcodeAxis} forRobot />
     </View>
   );
 }

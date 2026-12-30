@@ -1,4 +1,4 @@
-import { subscribeRobot } from "@/src/connections/robotState";
+import { getSelectedRobot, subscribeRobot } from "@/src/connections/robotState";
 import { BuiltProgram, CameraState, Conveyor, ConveyorStatus, Grid, Local, IoDeviceState, Point, ProgramSummary, RobotStack, SerialDeviceState, Tool, RobotInfo, RobotStatus, UsbRelayState, createDefaultStatus } from "@/src/models/robotModels";
 import { robotClient } from "@/src/services/RobotConnectService";
 import { robotDiscovery } from "@/src/services/RobotDiscoveryService";
@@ -156,6 +156,8 @@ export function RobotProvider({ children }: { children: React.ReactNode }) {
     const unsubConveyors = robotClient.onConveyors(c => dataStore.set({ conveyors: c.conveyors, conveyorsSupported: c.supported }));
     const unsubConveyorStatus = robotClient.onConveyorStatus(conveyorStatus => dataStore.set({ conveyorStatus }));
     const unsubSelected = subscribeRobot(robot => statusStore.setSelected(robot));
+    // The robot remembered from last time: it is being reconnected to, so pages should say so.
+    statusStore.setSelected(getSelectedRobot());
 
     robotDiscovery.start();
     robotClient.start();

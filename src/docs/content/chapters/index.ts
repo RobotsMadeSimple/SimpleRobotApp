@@ -20,6 +20,12 @@ import ch_error_codes from "./error-codes";
 import ch_grammar from "./grammar";
 import ch_keywords from "./keywords";
 import ch_quick_reference from "./quick-reference";
+import ch_gcode from "./gcode";
+import ch_gcode_zero from "./gcode-zero";
+import ch_gcode_moves from "./gcode-moves";
+import ch_gcode_axis from "./gcode-axis";
+import ch_gcode_outputs from "./gcode-outputs";
+import ch_gcode_codes from "./gcode-codes";
 
 export const CHAPTER_MARKDOWN: Record<string, string> = {
   "intro": ch_intro,
@@ -43,4 +49,10 @@ export const CHAPTER_MARKDOWN: Record<string, string> = {
   "grammar": ch_grammar,
   "keywords": ch_keywords,
   "quick-reference": ch_quick_reference,
+  "gcode": ch_gcode,
+  "gcode-zero": ch_gcode_zero,
+  "gcode-moves": ch_gcode_moves,
+  "gcode-axis": ch_gcode_axis,
+  "gcode-outputs": ch_gcode_outputs,
+  "gcode-codes": ch_gcode_codes,
 };

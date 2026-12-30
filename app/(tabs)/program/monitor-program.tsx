@@ -1,3 +1,5 @@
+import { deleteProgram, editProgramHref } from "@/src/services/gcodeProgram";
+import { AfterPaint } from "@/src/components/ui/AfterPaint";
 import {
   ActionButton } from "@/src/components/ui/ActionButton";
 import { VisionResults } from "@/src/components/ui/VisionResults";
@@ -7,7 +9,7 @@ import { BuiltProgram,
   ProgramStatus,
   ProgramSummary,
   ProgramVariableSnapshot,
-  VisionResult, VisionTool, imageDataUri, isListVariable } from "@/src/models/robotModels";
+  VisionResult, VisionTool, imageDataUri, isListVariable, POINT_AXES, variableList } from "@/src/models/robotModels";
 import { useBuiltPrograms,
   useBuiltProgramsLoaded,
   useConnected,
@@ -291,7 +293,7 @@ export default function MonitorProgramScreen() {
   function handleEditPress() {
     if (navigatingToEdit.current) return;
     navigatingToEdit.current = true;
-    router.push(`/program/builder?name=${encodeURIComponent(programName)}`);
+    router.push(editProgramHref(programName, builtProgram) as never);
   }
 
   // Arriving straight from the builder after a first save, the repository can
@@ -556,7 +558,7 @@ export default function MonitorProgramScreen() {
   const [imageData, setImageData] = useState<Record<string, string>>({});
   const imageRevs = useRef<Record<string, number>>({});
 
-  const hasMonitoredVars = (builtProgram?.variables ?? []).some(v => v.displayOnMonitor && !isListVariable(v) && !v.isImage);
+  const hasMonitoredVars = (builtProgram?.variables ?? []).some(v => v.displayOnMonitor && (v.isPoint || !isListVariable(v)) && !v.isImage);
   // Names rather than the variables themselves, and memoised on the joined string, so the
   // poll effect does not restart every render on a fresh array identity.
   const monitoredImages = useMemo(
@@ -767,10 +769,13 @@ export default function MonitorProgramScreen() {
   // present instead of popping in on first run. Plain (not memoised) so it can sit after
   // the early returns above without disturbing hook order.
   const declaredMonitorVars: ProgramVariableSnapshot[] = (builtProgram?.variables ?? [])
-    .filter(v => v.displayOnMonitor && !isListVariable(v) && !v.isImage && !v.isString)
+    .filter(v => v.displayOnMonitor && (v.isPoint || !isListVariable(v)) && !v.isImage && !v.isString)
     // A computed variable has no initial value — its formula only runs on the robot — so
     // it shows a placeholder until the controller reports one.
-    .map(v => ({ name: v.name, value: v.isComputed ? NaN : (v.value ?? 0), isBoolean: v.isBoolean === true }));
+    .flatMap(v => v.isPoint
+      ? POINT_AXES.map(a => ({ name: `${v.name}.${a}`, value: variableList(v)!.items[0][a] ?? 0, isBoolean: false }))
+          .filter(x => x.value !== 0 || !/\.r[xy]$/.test(x.name))
+      : [{ name: v.name, value: v.isComputed ? NaN : (v.value ?? 0), isBoolean: v.isBoolean === true }]);
   // Live values once running; the declared initial values before then.
   const displayVars = varSnapshots.length > 0 ? varSnapshots : declaredMonitorVars;
 
@@ -844,6 +849,7 @@ export default function MonitorProgramScreen() {
         </View>
       )}
 
+      <AfterPaint fallback={<View style={styles.centerState}><ActivityIndicator size="large" color={colors.accent} /></View>}>
       <Outer {...outerProps}>
         {/* On desktop the sections split into three columns: name + actions, position,
             and the log. On narrower screens these wrapper Views are unstyled, so they
@@ -1088,7 +1094,7 @@ export default function MonitorProgramScreen() {
                         style: "destructive",
                         onPress: async () => {
                           setDeleting(true);
-                          await robotClient.deleteBuiltProgram(programName).catch(() => {});
+                          await deleteProgram(programName, builtPrograms).catch(() => {});
                           robotClient.getBuiltPrograms().catch(() => {});
                           router.back();
                         },
@@ -1111,6 +1117,7 @@ export default function MonitorProgramScreen() {
                 points={points}
                 highlightId={traceId}
                 highlight={traceHighlight}
+                description={program.currentStepDescription}
                 breakpoints={debuggable ? breakpoints : null}
               />
               {debuggable && debugSupport === "no" && (
@@ -1448,6 +1455,7 @@ export default function MonitorProgramScreen() {
         </View>
         {!threeCol && <View style={{ height: 48 }} />}
       </Outer>
+      </AfterPaint>
 
       <SpeedOverrideModal
         visible={speedModalOpen}

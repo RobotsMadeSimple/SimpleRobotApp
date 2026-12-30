@@ -8,6 +8,7 @@ import {
   TouchableOpacity,
   View,
 } from "react-native";
+import { CardSkeletons, ProgressiveList } from "@/src/components/ui/AfterPaint";
 import { AnimatedPressable } from "@/src/components/ui/AnimatedPressable";
 import { BottomSheet } from "@/src/components/ui/BottomSheet";
 import { Button, EmptyState, Input, PageHeader, colors, radii, spacing } from "@/src/components/ui/kit";
@@ -90,19 +91,24 @@ interface Props {
   accentColor: string;
   addLabel: string;
   onAdd: () => void;
-  /** One line under the add option in the "new" chooser (only shown with `secondaryAdd`). */
+  /** The add option's own name in the "new" chooser; default `addLabel`. */
+  addOption?: string;
+  /** One line under the add option in the "new" chooser (only shown with `moreAdds`). */
   addHint?: string;
+  addIcon?: (color: string) => ReactNode;
   /**
-   * A second way to add (e.g. import from a file). With it, the header's New button and the
-   * dashed button under the list open a chooser offering both ways.
+   * Other ways to add (e.g. import from a file). With any, the header's New button and the
+   * dashed button under the list open a chooser offering them all.
    */
-  secondaryAdd?: { label: string; hint?: string; icon: (color: string) => ReactNode; onPress: () => void };
+  moreAdds?: { label: string; hint?: string; icon: (color: string) => ReactNode; onPress: () => void }[];
   search: string;
   onSearchChange: (q: string) => void;
   sort: SortState;
   onSortChange: (s: SortState) => void;
   /** True when there is no data at all (before filtering) — shows the empty state. */
   isEmpty: boolean;
+  /** The robot has not sent the list yet: shows placeholders instead of the empty state. */
+  loading?: boolean;
   /** True when filtered results exist — shows children. False shows the "no results" state. */
   hasResults: boolean;
   emptyIcon: ReactNode;
@@ -127,9 +133,9 @@ interface Props {
 }
 
 export function ProgramListLayout({
-  title, subtitle, crumbs, accentColor, addLabel, addHint, onAdd, secondaryAdd,
+  title, subtitle, crumbs, accentColor, addLabel, addOption = addLabel, addHint, addIcon, onAdd, moreAdds,
   search, onSearchChange, sort, onSortChange,
-  isEmpty, hasResults, emptyIcon, emptyTitle, emptySubtitle,
+  isEmpty, loading, hasResults, emptyIcon, emptyTitle, emptySubtitle,
   topOverlay, headerStats, aside, children,
 }: Props) {
   const activeChipBg = accentColor + "22"; // ~13 % opacity tint
@@ -140,8 +146,8 @@ export function ProgramListLayout({
   const [bodyWidth, setBodyWidth] = useState(0);
   const asideBeside = bodyWidth >= ASIDE_W + spacing.lg + MIN_LIST_W + spacing.lg * 2;
   const [chooser, setChooser] = useState(false);
-  // With a second way to add, "New" asks which one; otherwise it adds straight away.
-  const pressAdd = secondaryAdd ? () => setChooser(true) : onAdd;
+  // With several ways to add, "New" asks which one; otherwise it adds straight away.
+  const pressAdd = moreAdds?.length ? () => setChooser(true) : onAdd;
   const choose = (fn: () => void) => { setChooser(false); setTimeout(fn, 200); };
 
   // Search + sort. Wide puts them on one line inside the content gutter; narrow
@@ -194,7 +200,7 @@ export function ProgramListLayout({
     </View>
   );
 
-  const list = isEmpty ? (
+  const list = loading ? <CardSkeletons /> : isEmpty ? (
     <EmptyState icon={emptyIcon} title={emptyTitle} subtitle={emptySubtitle} />
   ) : !hasResults ? (
     <EmptyState
@@ -202,7 +208,7 @@ export function ProgramListLayout({
       title="No Results"
       subtitle={`Nothing matches "${search}".`}
     />
-  ) : children;
+  ) : <ProgressiveList>{children}</ProgressiveList>;
 
   // Dashed "add" CTA — the thumb-reachable primary action at the end of the list
   // on narrow screens (wide screens also get one in the header).
@@ -218,7 +224,7 @@ export function ProgramListLayout({
   );
 
   const chooserOption = (label: string, hint: string | undefined, icon: ReactNode, onPress: () => void) => (
-    <AnimatedPressable style={s.option} onPress={() => choose(onPress)} accessibilityRole="button" accessibilityLabel={label}>
+    <AnimatedPressable key={label} style={s.option} onPress={() => choose(onPress)} accessibilityRole="button" accessibilityLabel={label}>
       <View style={[s.optionIcon, { backgroundColor: activeChipBg }]}>{icon}</View>
       <View style={{ flex: 1, minWidth: 0 }}>
         <Text style={s.optionLabel}>{label}</Text>
@@ -246,11 +252,11 @@ export function ProgramListLayout({
         }
       />
 
-      {secondaryAdd && (
+      {!!moreAdds?.length && (
         <BottomSheet visible={chooser} onClose={() => setChooser(false)} title={addLabel}>
           <View style={s.options}>
-            {chooserOption(addLabel, addHint, <Plus size={18} color={accentColor} />, onAdd)}
-            {chooserOption(secondaryAdd.label, secondaryAdd.hint, secondaryAdd.icon(accentColor), secondaryAdd.onPress)}
+            {chooserOption(addOption, addHint, addIcon?.(accentColor) ?? <Plus size={18} color={accentColor} />, onAdd)}
+            {moreAdds.map(a => chooserOption(a.label, a.hint, a.icon(accentColor), a.onPress))}
           </View>
         </BottomSheet>
       )}

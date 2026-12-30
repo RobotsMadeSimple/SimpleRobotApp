@@ -74,5 +74,22 @@ recents = store.getRecents();
 ok(recents.filter(r => r.serialNumber === "SER1").length === 1 && recents[0].ipAddress === "10.1.1.1", "one recent row per robot, latest address in use");
 ok(JSON.parse(mem.get("savedConnections")!)[0].addresses.length >= 4, "persisted with its addresses");
 
+// Several robots recorded on one address (a controller set up again gets a new serial): only the
+// one that answered there last is kept, unless an older one is starred or known somewhere else too.
+const at = "192.168.7.7", names = () => store.getRecents().filter(r => ips(r).includes(`${at}:9000`)).map(r => r.serialNumber);
+await store.recordConnection(robot(at, "RE1"));
+await store.enrichByAddress(at, 9000, { serialNumber: "RE1" });
+await new Promise(r => setTimeout(r, 5));
+await store.recordConnection(robot(at, "RE2"));
+ok(names().join() === "RE2,RE1", `a robot not reached yet replaces nothing (got ${names()})`);
+await store.enrichByAddress(at, 9000, { serialNumber: "RE2" });
+ok(names().join() === "RE2", `the robot that answers replaces the old one (got ${names()})`);
+await store.toggleSaved(robot(at, "RE2"));
+await new Promise(r => setTimeout(r, 5));
+await store.recordConnection(robot(at, "RE3"));
+await store.enrichByAddress(at, 9000, { serialNumber: "RE3" });
+ok(store.getRecents().some(r => r.serialNumber === "RE2"), "a starred robot is kept");
+ok(store.getRecents().some(r => r.serialNumber === "SER1"), "robots on other addresses are kept");
+
 console.log(fails ? `${fails} FAILED` : "all passed");
 process.exit(fails ? 1 : 0);

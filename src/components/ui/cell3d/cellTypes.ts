@@ -15,6 +15,10 @@ export type CellBox = {
   type: "box";
   min: Vec3;
   max: Vec3;
+  /** Wall thickness: a rectangular tube along Z, open at both ends. */
+  wall?: number;
+  /** Turns / moves the shape after it is placed (about its item's origin). */
+  transform?: CellTransform;
   color?: RGB;
   name?: string;
   adjust?: CellAdjust;
@@ -24,13 +28,20 @@ export type CellCylinder = {
   type: "cylinder";
   center: [number, number];
   radius: number;
+  /** The radius at the z[1] end, when it differs: a cone. */
+  radius2?: number;
   z: [number, number];
+  /** Wall thickness: a pipe, open at both ends. */
+  wall?: number;
+  transform?: CellTransform;
   color?: RGB;
   name?: string;
   adjust?: CellAdjust;
 };
 
-export type CellShape = CellBox | CellCylinder;
+export type CellSphere = { type: "sphere"; center: Vec3; radius: number; color?: RGB; name?: string; transform?: CellTransform };
+
+export type CellShape = CellBox | CellCylinder | CellSphere;
 
 /** A GLB file inside the package (raw mm, Z up, no node transforms). */
 export type CellMeshRef = { mesh: string; color?: RGB; adjust?: CellAdjust };
@@ -90,8 +101,10 @@ export type CellMoving = {
    *  - proportional: `min`/`max` given → the part follows the field continuously, p =
    *    clamp((value − min) / (max − min), 0, 1). For a position-driven mechanism (servo gripper,
    *    silo lift) bind to its aux position in mm with min/max set to the closed/open (or down/up) mm.
+   *  - following: `scale` given → value × scale is the angle (deg) or distance (mm) itself, without
+   *    limits: an axis that keeps turning. `degrees` / `travel` are not used.
    */
-  drive?: { field: string; on?: number | boolean; min?: number; max?: number };
+  drive?: { field: string; on?: number | boolean; min?: number; max?: number; scale?: number };
   slide?: { direction: Vec3; travel: number };
   rotate?: { axis: Vec3; origin?: Vec3; degrees: number };
   /**
@@ -101,6 +114,8 @@ export type CellMoving = {
   visible?: { field: string; on?: number | boolean; min?: number; max?: number };
   /** mm/s (slide) or deg/s (rotate) between states. */
   speed?: number;
+  /** Parts can sit on this part (`on`) and move with it; this is where their origin goes. */
+  mount?: Vec3;
 };
 
 export type CellTool = {
@@ -129,6 +144,10 @@ export type CellFixture = {
   transform?: CellTransform;
   /** false = hidden by the scene editor (kept in the package so it can be turned back on). */
   enabled?: boolean;
+  /** The id of the fixture this one sits on: `transform` is then from the `mount` of its moving part. */
+  on?: string;
+  /** The sizes `shapes` was built from (sceneModels.ts), for the scene editor. Viewers ignore it. */
+  model?: { type: string } & Record<string, number | string>;
 };
 
 export type CellDef = {

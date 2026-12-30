@@ -123,7 +123,7 @@ export function RevisionsSheet({ visible, programName, hasUnsavedChanges, onClos
               <View style={styles.rowText}>
                 <Text style={styles.rowTitle}>{relativeTime(r.savedUnixMs)}</Text>
                 <Text style={styles.rowDesc}>
-                  {plural(r.stepCount, "step")} · {plural(r.variableCount, "variable")}{r.note ? ` · ${r.note}` : ""}
+                  {plural(r.stepCount, "step")} · {plural(r.variableCount, "variable")}{r.controllerVersion ? ` · controller ${r.controllerVersion}` : ""}{r.note ? ` · ${r.note}` : ""}
                 </Text>
               </View>
               <ChevronRight size={15} color={colors.textFaint} />

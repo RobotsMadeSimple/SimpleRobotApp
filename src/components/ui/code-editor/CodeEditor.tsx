@@ -32,7 +32,7 @@ export const CodeEditor = forwardRef<CodeEditorHandle, CodeEditorProps>(function
 
   // The HTML is built once per WebView: later text changes go through setText, never a reload.
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  const html = useMemo(() => makeCodeEditorHtml({ text: lastText.current, readOnly: !!cb.current.readOnly }), [generation]);
+  const html = useMemo(() => makeCodeEditorHtml({ text: lastText.current, readOnly: !!cb.current.readOnly, language: cb.current.language ?? "srs" }), [generation]);
 
   const send = useCallback((cmd: EditorCommand) => {
     if (cmd.type === "setText") lastText.current = cmd.text;

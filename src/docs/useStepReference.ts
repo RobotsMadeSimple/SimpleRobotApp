@@ -40,6 +40,7 @@ function liveParam(f: FieldSpec, b: RefParam | undefined): RefParam {
     showIf: f.showIf ?? b?.showIf,
     help: f.help || b?.help || "",
     group: f.group || b?.group,
+    forms: b?.forms,
   };
 }
 

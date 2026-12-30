@@ -25,12 +25,15 @@ const SYMBOLS: { label: string; text: string; hint: string }[] = [
  * indent / outdent, undo / redo and "Insert step…". Taps never take focus, so the keyboard stays
  * up and the caret stays where it was.
  */
-export function KeyRow({ send, onInsertStep, compact }: {
+export function KeyRow({ send, onInsertStep, compact, language = "srs" }: {
   send: (cmd: EditorCommand) => void;
   onInsertStep?: () => void;
   /** Desktop: hide the symbol keys (a real keyboard has them). */
   compact?: boolean;
+  /** G-code has no indents, and none of the symbols. */
+  language?: "srs" | "gcode";
 }) {
+  const srs = language === "srs";
   return (
     <View style={styles.bar}>
       <ScrollView
@@ -46,23 +49,23 @@ export function KeyRow({ send, onInsertStep, compact }: {
             <Text style={styles.insertText}>Step</Text>
           </TouchableOpacity>
         )}
-        {!compact && SYMBOLS.map(s => (
+        {srs && !compact && SYMBOLS.map(s => (
           <TouchableOpacity key={s.label} style={styles.key} onPress={() => send({ type: "insertText", text: s.text })}
             activeOpacity={0.6} accessibilityRole="button" accessibilityLabel={`Insert ${s.hint}`}>
             <Text style={styles.keyText}>{s.label}</Text>
           </TouchableOpacity>
         ))}
-        <TouchableOpacity style={styles.key} onPress={() => send({ type: "dedent" })} activeOpacity={0.6}
+        {srs && <TouchableOpacity style={styles.key} onPress={() => send({ type: "dedent" })} activeOpacity={0.6}
           accessibilityRole="button" accessibilityLabel="Outdent">
           <IndentDecrease size={16} color={colors.textSecondary} />
-        </TouchableOpacity>
-        <TouchableOpacity style={styles.key} onPress={() => send({ type: "indent" })} activeOpacity={0.6}
+        </TouchableOpacity>}
+        {srs && <TouchableOpacity style={styles.key} onPress={() => send({ type: "indent" })} activeOpacity={0.6}
           accessibilityRole="button" accessibilityLabel="Indent">
           <IndentIncrease size={16} color={colors.textSecondary} />
-        </TouchableOpacity>
+        </TouchableOpacity>}
         <TouchableOpacity style={styles.key} onPress={() => send({ type: "toggleComment" })} activeOpacity={0.6}
           accessibilityRole="button" accessibilityLabel="Comment or uncomment the line">
-          <Text style={styles.keyText}>{"#/"}</Text>
+          <Text style={styles.keyText}>{srs ? "#/" : ";"}</Text>
         </TouchableOpacity>
         <TouchableOpacity style={styles.key} onPress={() => send({ type: "undo" })} activeOpacity={0.6}
           accessibilityRole="button" accessibilityLabel="Undo typing">

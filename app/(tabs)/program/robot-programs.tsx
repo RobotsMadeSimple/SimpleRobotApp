@@ -1,10 +1,10 @@
 import { DeleteIconButton } from "@/src/components/ui/DeleteIconButton";
 import { ProgramListLayout, SortState, bySort, defaultSort, relativeTime } from "@/src/components/ui/ProgramListLayout";
 import { BuiltProgram, ProgramSummary, imageDataUri } from "@/src/models/robotModels";
-import { useBuiltPrograms, useProgramSummaries } from "@/src/providers/RobotProvider";
+import { useBuiltPrograms, useBuiltProgramsLoaded, useConnected, useProgramSummaries } from "@/src/providers/RobotProvider";
 import { isNotImplementedCommand, isUnsupportedCommand, robotClient } from "@/src/services/RobotConnectService";
 import { router } from "expo-router";
-import { Box, Clock, Cpu, FileDown, PlayCircle, Upload } from "lucide-react-native";
+import { Box, Clock, Cpu, FileCode, FileDown, PlayCircle, Upload } from "lucide-react-native";
 import { useEffect, useState } from "react";
 import {
   Image,
@@ -14,9 +14,10 @@ import {
   View,
 } from "react-native";
 import { appAlert } from "@/src/components/ui/AppAlert";
-import { Card, IconTile, InfoTip, SectionHeader, StatTile, StatusPill, colors, spacing } from "@/src/components/ui/kit";
+import { Card, IconTile, InfoTip, SectionHeader, StatTile, StatusPill, accents, colors, spacing } from "@/src/components/ui/kit";
+import { deleteProgram, isGcodeProgram, looksLikeGcode, setGcodeDraft } from "@/src/services/gcodeProgram";
 import { ImportProgramTextSheet } from "@/src/components/ui/program/ImportProgramTextSheet";
-import { downloadSrsFile, forgetSrsDownloadFolder, pickSrsFile, programToSrsFile } from "@/src/services/srsFile";
+import { downloadSrsFile, downloadTextFile, forgetSrsDownloadFolder, pickSrsFile, programToSrsFile } from "@/src/services/srsFile";
 
 // ── Program Row ────────────────────────────────────────────────────────────────
 
@@ -27,6 +28,7 @@ function ProgramRow({
   lastUpdatedUnixMs,
   image,
   isBuilt,
+  gcodeFile,
   onPress,
   onDelete,
   onExport,
@@ -37,13 +39,16 @@ function ProgramRow({
   lastUpdatedUnixMs?: number;
   image: string | null;
   isBuilt: boolean;
+  /** Set for a G-code program: the file it runs. */
+  gcodeFile?: string;
   onPress: () => void;
   onDelete?: () => void;
-  /** Export as a Simple Robot Script (.srs) file. */
+  /** Download as a file: Simple Robot Script (.srs), or the G-code itself. */
   onExport?: () => void;
 }) {
   const metaParts: string[] = [];
-  if (stepCount !== null) metaParts.push(`${stepCount} step${stepCount !== 1 ? "s" : ""}`);
+  if (gcodeFile) metaParts.push(gcodeFile);
+  else if (stepCount !== null) metaParts.push(`${stepCount} step${stepCount !== 1 ? "s" : ""}`);
   if (lastUpdatedUnixMs) metaParts.push(`saved ${relativeTime(lastUpdatedUnixMs)}`);
 
   return (
@@ -55,6 +60,8 @@ function ProgramRow({
             style={s.thumbImage}
             resizeMode="cover"
           />
+        ) : gcodeFile ? (
+          <FileCode size={22} color={accents.purple} />
         ) : (
           <Box size={22} color={colors.textFaint} />
         )}
@@ -63,7 +70,9 @@ function ProgramRow({
       <View style={s.cardBody}>
         <View style={s.nameRow}>
           <Text style={s.cardName} numberOfLines={1}>{name}</Text>
-          {isBuilt && (
+          {gcodeFile ? (
+            <StatusPill label="G-CODE" tone="neutral" icon={<FileCode size={10} color={accents.purple} />} />
+          ) : isBuilt && (
             <StatusPill label="BUILT" tone="accent" icon={<Cpu size={10} color={colors.accent} />} />
           )}
         </View>
@@ -73,7 +82,7 @@ function ProgramRow({
 
       {onExport && (
         <TouchableOpacity onPress={onExport} style={s.exportBtn} hitSlop={6} activeOpacity={0.6}
-          accessibilityRole="button" accessibilityLabel={`Download ${name} as text (.srs)`}>
+          accessibilityRole="button" accessibilityLabel={gcodeFile ? `Download ${name} as G-code` : `Download ${name} as text (.srs)`}>
           <FileDown size={17} color={colors.textMuted} />
         </TouchableOpacity>
       )}
@@ -122,6 +131,8 @@ function sortRegular(cards: RegularCard[], sort: SortState): RegularCard[] {
 export default function RobotProgramsScreen() {
   const programSummaries = useProgramSummaries();
   const builtPrograms    = useBuiltPrograms();
+  const programsLoaded   = useBuiltProgramsLoaded();
+  const connected        = useConnected();
   const [images, setImages] = useState<Record<string, string | null>>({});
   const [search, setSearch] = useState("");
   const [sort, setSort]     = useState<SortState>(defaultSort());
@@ -158,14 +169,17 @@ export default function RobotProgramsScreen() {
   function handleDelete(name: string) {
     appAlert("Delete Program", `Delete "${name}" from the robot? This cannot be undone.`, [
       { text: "Cancel", style: "cancel" },
-      { text: "Delete", style: "destructive", onPress: () => robotClient.deleteBuiltProgram(name).catch(() => {}) },
+      { text: "Delete", style: "destructive", onPress: () => { deleteProgram(name, builtPrograms).catch(() => {}); } },
     ]);
   }
 
   // Simple Robot Script (.srs) export / import (controller docs/program-language.md §6.12).
   async function handleExport(bp: BuiltProgram) {
     try {
-      const saved = await downloadSrsFile(bp.name, await programToSrsFile(bp));
+      const gcodeFile = isGcodeProgram(bp) ? bp.steps[0].gcodeFile : undefined;
+      const saved = gcodeFile
+        ? await downloadTextFile(gcodeFile, await robotClient.getGcodeFile(gcodeFile))
+        : await downloadSrsFile(bp.name, await programToSrsFile(bp));
       if (saved) {
         appAlert("Downloaded", `Saved ${saved.fileName} to ${saved.folder}.`, [
           { text: "Change folder", onPress: () => { void forgetSrsDownloadFolder(); } },
@@ -182,7 +196,11 @@ export default function RobotProgramsScreen() {
   async function handleImport() {
     try {
       const file = await pickSrsFile();
-      if (file) setImportFile(file);
+      if (!file) return;
+      if (looksLikeGcode(file.fileName, file.text)) {
+        setGcodeDraft(file);
+        router.navigate("/program/gcode-editor");
+      } else setImportFile(file);
     } catch (e) {
       appAlert("Import Failed", e instanceof Error ? e.message : String(e));
     }
@@ -225,14 +243,22 @@ export default function RobotProgramsScreen() {
       crumbs={[{ label: "Program", href: "/program" }, { label: "Programs" }]}
       accentColor={colors.accent}
       addLabel="New Program"
-      addHint="Start from a blank program"
+      addOption="Robot program"
+      addIcon={color => <Cpu size={18} color={color} />}
+      addHint="Build it from steps: moves, waits, inputs and outputs"
       onAdd={() => router.navigate("/program/builder")}
-      secondaryAdd={{
+      loading={connected && !programsLoaded}
+      moreAdds={[{
+        label: "G-code program",
+        hint: "Write G-code, or open a file from your CAM program",
+        icon: color => <FileCode size={18} color={color} />,
+        onPress: () => { setGcodeDraft(null); router.navigate("/program/gcode-editor"); },
+      }, {
         label: "Import from file",
-        hint: "Open a .srs program file",
+        hint: "A program (.srs) or G-code (.nc, .gcode, .tap) file",
         icon: color => <Upload size={18} color={color} />,
         onPress: handleImport,
-      }}
+      }]}
       search={search}
       onSearchChange={setSearch}
       sort={sort}
@@ -247,7 +273,7 @@ export default function RobotProgramsScreen() {
       <SectionHeader
         title="Programs"
         right={
-          <InfoTip text="BUILT programs were made in the step builder and can be edited here. Programs without the badge exist only on the controller. Download a program as a text file (.srs) with its download icon; Import (top right) adds a program from a .srs file." />
+          <InfoTip text="BUILT programs were made in the step builder and can be edited here. Programs without the badge exist only on the controller. G-CODE programs run a G-code file. Download a program with its download icon: a text file (.srs), or its G-code. New Program can also import either kind of file." />
         }
       />
       {allRegularCards.map(c => (
@@ -259,6 +285,7 @@ export default function RobotProgramsScreen() {
           lastUpdatedUnixMs={c.isBuilt ? c.bp.lastUpdatedUnixMs : undefined}
           image={images[c.summary.name] ?? null}
           isBuilt={c.isBuilt}
+          gcodeFile={c.isBuilt && isGcodeProgram(c.bp) ? c.bp.steps[0].gcodeFile : undefined}
           onPress={() => router.navigate(`/(tabs)/program/monitor-program?name=${encodeURIComponent(c.summary.name)}`)}
           onDelete={c.isBuilt ? () => handleDelete(c.summary.name) : undefined}
           onExport={c.isBuilt ? () => handleExport(c.bp) : undefined}

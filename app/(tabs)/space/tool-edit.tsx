@@ -26,12 +26,15 @@ import {
 import { SpaceEditLayout, SpacePreview3D } from "@/src/components/space/space3d";
 import type { Cell3DPreview } from "@/src/components/ui/cell3d/bridge";
 import { absToolModel } from "@/src/components/ui/cell3d/useCell3DFeed";
+import { ASTRO_BUILTIN_ROBOT } from "@/src/components/ui/cell3d/astroRobot";
+import type { RobotDef } from "@/src/components/ui/cell3d/cellTypes";
+import { flangeMount, NEW_TORCH, torchShapes, torchTcp, type TorchModel } from "@/src/components/ui/cell3d/sceneModels";
 import { useConnected, useSelectedRobot, useTools } from "@/src/providers/RobotProvider";
 import { robotClient } from "@/src/services/RobotConnectService";
 import { router, useLocalSearchParams } from "expo-router";
 import * as ImagePicker from "expo-image-picker";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Box, ImagePlus, X } from "lucide-react-native";
+import { Box, ImagePlus, Plus, X } from "lucide-react-native";
 import { Image, KeyboardAvoidingView, Platform, StyleSheet, Text, TouchableOpacity, View } from "react-native";
 import { isAstroType } from "@/src/models/robotTypes";
 
@@ -50,15 +53,17 @@ export default function ToolEditPage() {
 
   const [draft, setDraft] = useState<OffsetDraft>(() => existing ? offsetToDraft(existing) : EMPTY_OFFSET_DRAFT);
 
-  // The tool's 3D model (migrated here from the scene editor): meshes + moving parts are authored in
-  // the tool package; its mount offset — where the model sits on the flange — is editable here.
-  const modelObj   = existing?.model && typeof existing.model === "object" ? (existing.model as Record<string, any>) : null;
+  // The tool's 3D model: from a tool package (meshes + moving parts), or a welding torch built here
+  // from its sizes. Its mount offset — where the model sits on the flange — is editable here.
+  const savedModel = existing?.model && typeof existing.model === "object" ? (existing.model as Record<string, any>) : null;
+  const [modelObj, setModelObj] = useState<Record<string, any> | null>(savedModel);
+  const torch = modelObj?.model?.type === "torch" ? (modelObj.model as TorchModel) : null;
   const meshCount  = Array.isArray(modelObj?.meshes) ? modelObj!.meshes.length : 0;
   const movingCount = Array.isArray(modelObj?.moving) ? modelObj!.moving.length : 0;
-  const hasModel   = meshCount > 0;
+  const hasModel   = meshCount > 0 || !!modelObj?.shapes?.length;
   const mountDraftFrom = (m: Record<string, any> | null): OffsetDraft =>
     offsetToDraft({ name: "", description: "", ...(m?.transform ?? {}) } as any);
-  const [mountDraft, setMountDraft] = useState<OffsetDraft>(() => mountDraftFrom(modelObj));
+  const [mountDraft, setMountDraft] = useState<OffsetDraft>(() => mountDraftFrom(savedModel));
 
   // Sync the draft if the tool loads after navigation, and again when the saved tool itself
   // changes — e.g. after re-teaching its offset in the wizard. The thumbnail is excluded here so
@@ -67,7 +72,7 @@ export default function ToolEditPage() {
   const [seedKey, setSeedKey] = useState(existingKey);
   if (existingKey !== seedKey) {
     setSeedKey(existingKey);
-    if (existing) { setDraft(offsetToDraft(existing)); setMountDraft(mountDraftFrom(modelObj)); }
+    if (existing) { setDraft(offsetToDraft(existing)); setModelObj(savedModel); setMountDraft(mountDraftFrom(savedModel)); }
   }
 
   // The tool's thumbnail (a data URL): shown here and on the Tools list. Kept in local state so a
@@ -119,15 +124,36 @@ export default function ToolEditPage() {
   const nameClash = !!name && tools.some(t => t.name === name && t.id !== existing?.id);
   const canSave = !!name && !nameClash && (isNew || !!existing);
 
+  // The robot being drawn: a torch mounts on its flange.
+  const [robotDef, setRobotDef] = useState<RobotDef>(ASTRO_BUILTIN_ROBOT);
+  const online = useConnected();
+  useEffect(() => {
+    const base = online ? robotClient.httpBaseUrl() : null;
+    if (!base) return;
+    let live = true;
+    fetch(`${base}/cells/active`).then(r => r.json()).then(c => { if (live && c?.robot?.links) setRobotDef(c.robot); }).catch(() => {});
+    return () => { live = false; };
+  }, [online]);
+
+  /** Puts a torch on the tool, or changes it: the TCP goes to the end of its wire. */
+  function setTorch(next: TorchModel) {
+    const p = parseOffsetDraft(mountDraft);
+    const mount = torch ? { x: p.x, y: p.y, z: p.z, rx: p.rx, ry: p.ry, rz: p.rz } : flangeMount(robotDef);
+    setModelObj({ model: next, shapes: torchShapes(next), transform: mount });
+    if (!torch) setMountDraft(mountDraftFrom({ transform: mount }));
+    const tcp = torchTcp(next, mount, robotDef);
+    setDraft(d => ({ ...d, x: String(tcp.x), y: String(tcp.y), z: String(tcp.z) }));
+  }
+
   function handleSave() {
     if (!canSave) return;
     const p = parseOffsetDraft(draft);
+    // When the tool has a 3D model, persist its (possibly edited) mount offset alongside.
+    const mp = parseOffsetDraft(mountDraft);
+    const model = hasModel
+      ? { ...modelObj, transform: { x: mp.x, y: mp.y, z: mp.z, rx: mp.rx, ry: mp.ry, rz: mp.rz } }
+      : savedModel ? {} : undefined; // an empty one takes the model off
     if (existing) {
-      // When the tool has a 3D model, persist its (possibly edited) mount offset alongside.
-      const mp = parseOffsetDraft(mountDraft);
-      const model = hasModel
-        ? { ...modelObj, transform: { x: mp.x, y: mp.y, z: mp.z, rx: mp.rx, ry: mp.ry, rz: mp.rz } }
-        : undefined;
       robotClient.editTool(existing.name, {
         newName:     p.name !== existing.name ? p.name : undefined,
         description: p.description,
@@ -137,6 +163,7 @@ export default function ToolEditPage() {
       });
     } else {
       robotClient.createTool(p);
+      if (model) robotClient.editTool(p.name, { model });
     }
     if (router.canGoBack()) router.back(); else router.replace("/space/tools");
   }
@@ -160,12 +187,12 @@ export default function ToolEditPage() {
   const connected = useConnected();
   const mountKey = JSON.stringify(mountDraft);
   const previewModel = useMemo(() => {
-    if (!modelObj || !existing?.id || !connected) return undefined;
+    if (!modelObj || !connected || (meshCount > 0 && !existing?.id)) return undefined;
     const mp = parseOffsetDraft(mountDraft);
     const withMount = { ...modelObj, transform: { x: mp.x, y: mp.y, z: mp.z, rx: mp.rx, ry: mp.ry, rz: mp.rz } };
-    return absToolModel(withMount, robotClient.httpBaseUrl(), existing.id);
+    return absToolModel(withMount, robotClient.httpBaseUrl(), existing?.id ?? "new");
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [existing?.model, existing?.id, mountKey, connected]);
+  }, [modelObj, existing?.id, mountKey, connected]);
   const preview = useMemo<Cell3DPreview>(() => ({
     kind: "tool", id: existing?.id || undefined, name: parsed.name || "New tool", x: parsed.x, y: parsed.y, z: parsed.z,
     ...(previewModel ? { model: previewModel } : {}),
@@ -216,24 +243,36 @@ export default function ToolEditPage() {
     </FieldGroup>
   );
 
-  // The tool's 3D model — presence + the mount offset that places it on the flange (only for a saved
-  // tool; the meshes/moving parts themselves come from the installed tool package).
-  const model3d = !isNew && (
+  // The tool's 3D model — a torch's sizes, and the mount offset that places any model on the flange.
+  const model3d = (
     <FieldGroup>
       <SectionHeading
         title="3D model"
         unit={hasModel ? "mm / °" : undefined}
-        tip="The 3D model that rides the flange while this tool is active — shown in the 3D view and on the Tools list. Its meshes and moving parts come from the tool package; adjust where it sits on the flange here."
+        tip="The 3D model that rides the flange while this tool is active — shown in the 3D view and on the Tools list. It comes from a tool package, or add a welding torch here. Adjust where it sits on the flange below."
       />
       {hasModel ? (
         <>
-          <FieldHint>
+          {torch ? (
+            <>
+              <FieldHint>Welding torch. The TCP offset above is set to the end of its wire whenever you change it here.</FieldHint>
+              <View style={s.torchRow}>
+                <TorchField label="Angle (°)" value={torch.angle} min={0} max={90} onChange={angle => setTorch({ ...torch, angle })} />
+                <TorchField label="Length (mm)" value={torch.length} min={20} max={400} onChange={length => setTorch({ ...torch, length })} />
+              </View>
+              <FieldHint>At 0° it points straight away from the flange, at 90° sideways. Where it sits on the flange:</FieldHint>
+            </>
+          ) : <FieldHint>
             {meshCount} mesh{meshCount === 1 ? "" : "es"}{movingCount ? ` · ${movingCount} moving part${movingCount === 1 ? "" : "s"}` : ""} — mount offset on the flange:
-          </FieldHint>
+          </FieldHint>}
           <OffsetGrid draft={mountDraft} axes={["x", "y", "z", "rx", "ry", "rz"]} onChange={(a, v) => setMountDraft(d => ({ ...d, [a]: v }))} />
+          {torch && <Button size="sm" variant="secondary" label="Remove model" onPress={() => setModelObj(null)} />}
         </>
       ) : (
-        <FieldHint>No 3D model on this tool. Install a tool package to give it one.</FieldHint>
+        <>
+          <FieldHint>{isAstro ? "No 3D model on this tool. Add a welding torch, or install a tool package." : "No 3D model on this tool. Install a tool package to give it one."}</FieldHint>
+          {isAstro && <Button size="sm" variant="secondary" label="Add welding torch" icon={<Plus size={14} color={colors.textSecondary} />} onPress={() => setTorch(NEW_TORCH)} />}
+        </>
       )}
     </FieldGroup>
   );
@@ -307,7 +346,24 @@ export default function ToolEditPage() {
   );
 }
 
+/** A number of the torch, applied when the field is left. */
+function TorchField({ label, value, min, max, onChange }: { label: string; value: number; min: number; max: number; onChange: (v: number) => void }) {
+  const [text, setText] = useState<string | null>(null);
+  const commit = () => {
+    const v = parseFloat((text ?? "").replace(",", "."));
+    if (Number.isFinite(v)) onChange(Math.min(max, Math.max(min, v)));
+    setText(null);
+  };
+  return (
+    <View style={{ flex: 1 }}>
+      <FieldLabel text={label} />
+      <LocalInput value={text ?? String(value)} onChange={setText} onBlur={commit} keyboardType="numeric" returnKeyType="done" />
+    </View>
+  );
+}
+
 const s = StyleSheet.create({
+  torchRow: { flexDirection: "row", gap: spacing.md },
   page: { flex: 1, backgroundColor: colors.background },
   error: { fontSize: 12, color: colors.danger, marginTop: spacing.xs },
 

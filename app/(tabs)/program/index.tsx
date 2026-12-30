@@ -1,3 +1,4 @@
+import { AfterPaint } from "@/src/components/ui/AfterPaint";
 import { usePaneLayout } from "@/src/components/ui/responsive";
 import { SpeedOverrideModal } from "@/src/components/ui/SpeedOverrideModal";
 import { ProgramStatus, ProgramSummary } from "@/src/models/robotModels";
@@ -8,7 +9,7 @@ import { robotClient } from "@/src/services/RobotConnectService";
 import { LocalProgramService } from "@/src/services/LocalProgramService";
 import { router, useFocusEffect } from "expo-router";
 import { openManual } from "@/src/docs/navigation";
-import { AlertTriangle, BookOpen, Box, Cpu, FileCode, Gauge, Layers, PlayCircle, Plug, Repeat2, ScanSearch, Smartphone, XCircle } from "lucide-react-native";
+import { AlertTriangle, BookOpen, Box, Cpu, Gauge, Layers, PlayCircle, Plug, Repeat2, ScanSearch, Smartphone, XCircle } from "lucide-react-native";
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   Animated,
@@ -249,8 +250,8 @@ export default function ProgramScreen() {
 
   useFocusEffect(
     useCallback(() => {
-      robotClient.getVisionPrograms()
-        .then(({ programs }) => setVisionCount(programs.length))
+      robotClient.getVisionProgramCount()
+        .then(setVisionCount)
         .catch(() => {});
     }, [])
   );
@@ -408,14 +409,6 @@ export default function ProgramScreen() {
             onPress: () => router.navigate("/(tabs)/program/vision"),
           },
           {
-            key: "gcode",
-            title: "G-code Files",
-            subtitle: "Upload, run, and stream G-code",
-            icon: <FileCode size={20} color={accents.purple} />,
-            iconColor: accents.purpleSoft,
-            onPress: () => router.navigate("/(tabs)/program/gcode-files"),
-          },
-          {
             key: "plugins",
             title: "Plugins",
             subtitle: pluginList.length === 0
@@ -454,6 +447,7 @@ export default function ProgramScreen() {
     <View style={{ flex: 1, backgroundColor: colors.background }}>
       <PageHeader title="Program" subtitle="Build, run, and monitor robot programs" />
       <Screen>
+        <AfterPaint>
         {statRow}
         {twoCol ? (
           // Desktop: the running program on the left, the page selectors on the right.
@@ -467,6 +461,7 @@ export default function ProgramScreen() {
             {navSection}
           </>
         )}
+        </AfterPaint>
       </Screen>
 
       <SpeedOverrideModal

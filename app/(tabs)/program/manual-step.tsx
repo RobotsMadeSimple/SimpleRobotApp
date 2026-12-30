@@ -7,6 +7,7 @@ import { View } from "react-native";
 
 import { StepReferenceView } from "@/src/components/docs/StepReferenceView";
 import { Button, EmptyState, PageHeader, Screen, colors } from "@/src/components/ui/kit";
+import { useEditorView } from "@/src/services/editorView";
 import { useStepCatalog } from "@/src/components/ui/builder/useStepCatalog";
 import { manualBack, openManual } from "@/src/docs/navigation";
 import { useStepReference } from "@/src/docs/useStepReference";
@@ -15,16 +16,17 @@ export default function ManualStepScreen() {
   const { key } = useLocalSearchParams<{ key?: string }>();
   const { entry, live } = useStepReference(key);
   const catalog = useStepCatalog();
+  const blocks = useEditorView() === "blocks";
 
   return (
     <View style={{ flex: 1, backgroundColor: colors.background }}>
       <PageHeader
-        title={entry ? entry.keyword : "Instruction"}
-        subtitle={entry ? entry.name : "Not in this manual"}
+        title={entry ? (blocks ? entry.name : entry.keyword) : "Instruction"}
+        subtitle={entry ? (blocks ? entry.categoryLabel ?? "Step" : entry.name) : "Not in this manual"}
         crumbs={[
           { label: "Program", href: "/program" },
           { label: "Manual", href: "/(tabs)/program/manual" },
-          { label: entry?.keyword ?? "Instruction" },
+          { label: (blocks ? entry?.name : entry?.keyword) ?? "Instruction" },
         ]}
         onBack={() => manualBack()}
         connection={false}

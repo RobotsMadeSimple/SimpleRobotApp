@@ -12,7 +12,7 @@ export type Cell3DTheme = "light" | "dark";
 /** A tool model, prop (fixture) or part in the cell, by its kind + stable id — the gizmo/select target. */
 export type Cell3DObjectSel = { kind: "fixture" | "part"; id: string };
 
-export type Cell3DToggle = "points" | "locals" | "sets" | "trail" | "ground";
+export type Cell3DToggle = "points" | "locals" | "sets" | "trail" | "ground" | "robot" | "workcell";
 
 export type Cell3DOptions = {
   trail?: boolean;
@@ -28,6 +28,12 @@ export type Cell3DOptions = {
   sets?: boolean;
   /** The ground plane (floor grid + base axes). Default on. */
   ground?: boolean;
+  /** The robot itself. Default on. The tool's position stays marked when it is off. */
+  robot?: boolean;
+  /** Everything around the robot: props, parts, conveyors. Default on. */
+  workcell?: boolean;
+  /** The name chip is a button that asks for another workcell (`pickCell` event). */
+  cellPicker?: boolean;
   /** Orthographic projection (no perspective) — for lining things up. Default on; false = perspective. */
   ortho?: boolean;
   /** "full": views + toggles; "views": view buttons only; "none": no overlay controls. */
@@ -35,8 +41,8 @@ export type Cell3DOptions = {
   /** Which toggle chips "full" shows, in order. Default: points, locals, trail. */
   toggles?: Cell3DToggle[];
   /** What preset views frame: "robot" (default, plus fixtures) or "items" (also the drawn
-   *  points / locals / grids / stacks near the robot). */
-  fit?: "robot" | "items";
+   *  points / locals / grids / stacks near the robot) or "path" (the `path` command's path). */
+  fit?: "robot" | "items" | "path";
 };
 
 /** The active tool as the app knows it (GetTools): its id, name and TCP offset. */
@@ -109,6 +115,16 @@ export type Cell3DPiece = {
   height?: number;
 };
 
+/**
+ * A tool path to draw, and to play back on the robot. `data` is rows of numbers, one row per sample,
+ * with the columns named in `fields`: t (seconds), x, y, z, rz (robot coordinates), line, kind
+ * (0 = cut, 1 = rapid, 2 = starts a new path) and the robot's joints under their GetStatus names.
+ */
+export type Cell3DPath = { fields: string[]; data: number[]; /** The path's own zero and axes. */ zero?: CellPose | null; /** What the path's `a` turns: "tool", "joint4" or "aux". */ axis?: string };
+
+/** Playback of the path. `t` null = not playing back: the live robot is shown. */
+export type Cell3DPlayback = { t: number | null; playing: boolean; line: number };
+
 /** app → viewer */
 export type Cell3DCommand =
   /** The cell to draw. `baseUrl` resolves mesh paths (http://<robot>:9000/cells/<id>/), null = none. */
@@ -130,6 +146,10 @@ export type Cell3DCommand =
   | { type: "preview"; preview: Cell3DPreview | null }
   /** Conveyors and their queued parts (replaces the previous ones; sent as the parts move). */
   | { type: "conveyors"; conveyors: Cell3DConveyor[] }
+  /** The tool path (null = none). Replacing it keeps the playback time. */
+  | { type: "path"; path: Cell3DPath | null }
+  /** Play the path back from `t`, or from where it was; `t: null` goes back to the live robot. */
+  | { type: "play"; playing?: boolean; t?: number | null; rate?: number }
   /** Game pieces on the board (replaces the previous ones; sent as the game state changes). */
   | { type: "pieces"; pieces: Cell3DPiece[] }
   /** Select a prop / part in the scene (null = clear) — solid outline + the move/rotate gizmo. */
@@ -149,6 +169,8 @@ export type Cell3DEvent =
   | { type: "ready" }
   /** The user changed a toggle or the view in the overlay. */
   | { type: "options"; options: Cell3DOptions; view: Cell3DViewName }
+  /** The name chip was tapped (`cellPicker`). */
+  | { type: "pickCell" }
   /** A tap (not a drag) on a point / local / grid cell / stack slot marker; null = on empty space. */
   | { type: "pick"; target: Cell3DTarget | null }
   /** A prop / part was selected (click) or hovered in the scene; null = deselected / nothing hovered. */
@@ -156,6 +178,8 @@ export type Cell3DEvent =
   | { type: "hoverObject"; target: Cell3DObjectSel | null }
   /** The selected part's new placement after a gizmo drag (mm + R = Rz·Ry·Rx degrees). */
   | { type: "transformObject"; target: Cell3DObjectSel; transform: { x: number; y: number; z: number; rx: number; ry: number; rz: number } }
+  /** Where the playback is: on every change, and about ten times a second while it plays. */
+  | ({ type: "play" } & Cell3DPlayback)
   /** A snapshot of the view as a PNG data URL, in reply to a `captureView` command. */
   | { type: "viewCapture"; token?: string; dataUrl: string }
   | { type: "error"; message: string };

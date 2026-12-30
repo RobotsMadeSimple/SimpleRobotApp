@@ -22,13 +22,6 @@ import { Plus, Wrench } from "lucide-react-native";
 import { usePushOnce } from "@/src/hooks/usePushOnce";
 import { Image, StyleSheet, Text, View } from "react-native";
 import { appAlert } from "@/src/components/ui/AppAlert";
-import { Space3DToggle, SpaceList3DLayout, useRememberedFlag } from "@/src/components/space/space3d";
-import type { Cell3DOptions, Cell3DPreview } from "@/src/components/ui/cell3d/bridge";
-import { useMemo } from "react";
-
-// The optional 3D view: the active tool's TCP at the live flange. No saved points belong to a
-// tool, so they start hidden (the Points chip shows them all).
-const VIEW3D_OPTIONS: Cell3DOptions = { points: false, locals: false, sets: false, toggles: ["points", "locals", "sets"], fit: "robot" };
 
 // ── Main page ─────────────────────────────────────────────────────────────────
 
@@ -37,16 +30,6 @@ export default function ToolsPage() {
   const tools      = useTools();
   const status     = useRobotStatus();
   const activeTool = status.activeTool;
-
-  // Optional live 3D (hidden by default, remembered on this device): the selected (active) tool's
-  // TCP drawn at the flange, by its stable id.
-  const [show3d, setShow3d] = useRememberedFlag("space.tools.view3d", false);
-  const activeToolId = (status as { activeToolId?: unknown }).activeToolId;
-  const selected = tools.find(t => (typeof activeToolId === "string" && activeToolId ? t.id === activeToolId : t.name === activeTool)) ?? null;
-  const toolPreview = useMemo<Cell3DPreview | null>(
-    () => (selected ? { kind: "tool", id: selected.id, name: selected.name, x: selected.x, y: selected.y, z: selected.z } : null),
-    [selected],
-  );
 
   // Each tool is edited on its own page, linked by the tool's stable id.
   function openEdit(tool: Tool) {
@@ -83,9 +66,8 @@ export default function ToolsPage() {
 
   return (
     <View style={styles.container}>
-      <PageHeader title="Tools" subtitle="Define TCP offsets and pick the active tool" right={<Space3DToggle on={show3d} onChange={setShow3d} />} />
+      <PageHeader title="Tools" subtitle="Define TCP offsets and pick the active tool" />
 
-      <SpaceList3DLayout show={show3d} persistKey="space-tools" options={VIEW3D_OPTIONS} preview={toolPreview}>
       <Screen>
         <SectionHeader
           title="Saved tools"
@@ -179,7 +161,6 @@ export default function ToolsPage() {
         />
 
       </Screen>
-      </SpaceList3DLayout>
     </View>
   );
 }

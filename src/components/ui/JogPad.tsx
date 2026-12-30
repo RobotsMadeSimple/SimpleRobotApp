@@ -1,15 +1,18 @@
 import { robotClient } from "@/src/services/RobotConnectService";
 import { useFocusEffect } from "expo-router";
-import { useCallback, useEffect, useRef } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AppState, AppStateStatus } from "react-native";
 import { haptic } from "@/src/components/ui/haptics";
 import { CartesianJogPanel, CartesianAxis } from "@/src/components/ui/jog/CartesianJogPanel";
 import { CartesianJoystickPanel } from "@/src/components/ui/jog/CartesianJoystickPanel";
+import { GamepadNoticeView } from "@/src/components/ui/jog/GamepadNoticeView";
+import { useGamepadActions } from "@/src/components/ui/jog/useGamepadActions";
 import { useGamepadJog } from "@/src/components/ui/jog/useGamepadJog";
 import { useKeyboardJog } from "@/src/components/ui/jog/useKeyboardJog";
-import { robotIsRunningProgram } from "@/src/models/robotActivity";
+import { runningMainPrograms } from "@/src/models/robotActivity";
 import { useRobotStatusValue } from "@/src/providers/RobotProvider";
 import { JointJogPanel, JointAxis } from "@/src/components/ui/jog/JointJogPanel";
+import { useGamepadMapping, type JogSpeedKey } from "@/src/services/gamepadMapping";
 
 // ── Speed map ─────────────────────────────────────────────────────────────────
 // "mm" entries are step-move magnitudes; others are continuous speeds (mm/s or °/s)
@@ -63,6 +66,13 @@ type JogPadProps = {
   /** Web: jog with the keyboard (WASD / QE / Space / Shift). Only the Jog page turns this on, so
    *  two pads on one screen (e.g. the fault-recovery overlay) never both answer a key. */
   keyboard?:      boolean;
+  /** Gamepad buttons that change the speed or the XYZ / Tool mode need the page to follow. */
+  onSpeedChange?: (speed: JogSpeedKey) => void;
+  onModeChange?:  (mode: "XYZ" | "Tool") => void;
+  /** What a gamepad's "save position" does here, when it isn't saving a new point. */
+  onSavePoint?:   () => void;
+  /** Let gamepad buttons start programs, home, go to points and save them. Only the Jog page. */
+  gamepadStarts?: boolean;
 };
 
 type Vec = { x: number; y: number; z: number; rz: number };
@@ -85,7 +95,7 @@ const jointVec = (joint: JointAxis, dir: number): Vec =>
  * into `joyRef` instead. The controller's jog profiler applies `targetVel = axis × speed`,
  * so a unit direction holds the selected speed and an analog (sub-unit) vector scales it.
  */
-export default function JogPad({ jogMode, selectedSpeed, speedOverrides, padStyle = "buttons", maxHeight, width, keyboard = false }: JogPadProps) {
+export default function JogPad({ jogMode, selectedSpeed, speedOverrides, padStyle = "buttons", maxHeight, width, keyboard = false, onSpeedChange, onModeChange, onSavePoint, gamepadStarts = false }: JogPadProps) {
   const speedMap = buildSpeedMap(speedOverrides);
   const isStep   = selectedSpeed.includes("mm");
   const joystick = padStyle === "joystick" && jogMode !== "Joint";
@@ -102,6 +112,7 @@ export default function JogPad({ jogMode, selectedSpeed, speedOverrides, padStyl
   const activeRef = useRef<Map<string, Vec>>(new Map());        // held buttons (continuous)
   const joyXYRef  = useRef<{ x: number; y: number } | null>(null); // analog X/Y stick
   const joyZRef   = useRef<number | null>(null);                 // analog Z stick (robot Z)
+  const padRef    = useRef<Map<string, Vec>>(new Map());        // gamepad triggers (0..1 per axis)
   const beatRef   = useRef<ReturnType<typeof setInterval> | null>(null);
   const rumbleRef = useRef<ReturnType<typeof setInterval> | null>(null);
 
@@ -132,6 +143,9 @@ export default function JogPad({ jogMode, selectedSpeed, speedOverrides, padStyl
       if (m > 0) { x /= m; y /= m; z /= m; }
     }
 
+    // Triggers scale the speed like a stick does, so they are added after the normalizing.
+    for (const v of padRef.current.values()) { x += v.x; y += v.y; z += v.z; rz += v.rz; }
+
     const vec = { x, y, z, rz, speed: activeSpeed, accel: 200, decel: 1000 };
     if (jogMode === "Joint")     robotClient.jogJ(vec);
     else if (jogMode === "Tool") robotClient.jogTool(vec);
@@ -146,7 +160,7 @@ export default function JogPad({ jogMode, selectedSpeed, speedOverrides, padStyl
   }, [tick, startRumble]);
 
   const maybeStop = useCallback(() => {
-    if (activeRef.current.size > 0 || joyXYRef.current || joyZRef.current != null) return;
+    if (activeRef.current.size > 0 || padRef.current.size > 0 || joyXYRef.current || joyZRef.current != null) return;
     if (beatRef.current) { clearInterval(beatRef.current); beatRef.current = null; }
     stopRumble();
     robotClient.stopJog();
@@ -155,6 +169,7 @@ export default function JogPad({ jogMode, selectedSpeed, speedOverrides, padStyl
   // ── Full stop (navigation, backgrounding) ─────────────────────────────────────
   const stopJog = useCallback(() => {
     activeRef.current.clear();
+    padRef.current.clear();
     joyXYRef.current = null;
     joyZRef.current = null;
     if (beatRef.current) { clearInterval(beatRef.current); beatRef.current = null; }
@@ -227,20 +242,44 @@ export default function JogPad({ jogMode, selectedSpeed, speedOverrides, padStyl
     maybeStop();
   };
 
-  // ── Physical gamepad (Xbox-style, web) ────────────────────────────────────────
-  // Left stick → X/Y, right stick → Z, LB/RB → RZ. Feeds the same analog jog path as the on-screen
-  // joystick (so the heartbeat/watchdog and stop-on-release apply). Off in Joint mode, and off while a
-  // program is running — a bumped stick must never jog the arm mid-program. Starting a program
-  // mid-jog disables the hook, whose cleanup releases (stops) any active stick/bumper jog.
-  const programRunning = useRobotStatusValue(robotIsRunningProgram);
+  // ── Physical gamepad (Xbox-style) ─────────────────────────────────────────────
+  // Left stick → X/Y, right stick → Z; the buttons do what the user picked on the Gamepad page
+  // (bumpers → RZ by default). Sticks and buttons feed the same analog jog path as the on-screen
+  // joystick (so the heartbeat/watchdog and stop-on-release apply). Off in Joint mode, and off while
+  // a program is running — a bumped stick must never jog the arm mid-program. Only the screen on top
+  // listens: a jog page left under another one must not jog.
+  const programRunning = useRobotStatusValue(s => runningMainPrograms(s).length > 0);
+  const mapping = useGamepadMapping();
+  const [focused, setFocused] = useState(false);
+  useFocusEffect(useCallback(() => { setFocused(true); return () => setFocused(false); }, []));
+  const listening = focused && mapping != null;
+  const gamepad = useGamepadActions({
+    listening, mapping, jogMode, selectedSpeed, joystick,
+    stepping: isStep && jogMode !== "Tool" && !joystick,
+    moveSpeed: isStep ? speedMap.Slow : speedMap[selectedSpeed],
+    jogStart: startCartesian,
+    jogStop: stopCartesian,
+    jogAnalog: (key, axis, dir, value) => {
+      if (value > 0) { padRef.current.set(key, cartVec(axis, dir * value)); ensureBeat(); }
+      else if (padRef.current.delete(key)) maybeStop();
+    },
+    stopJog,
+    isJogging: () => beatRef.current != null,
+    onSpeedChange, onModeChange, onSavePoint, fullActions: gamepadStarts,
+  });
+  // A new mode or mapping means the held stick or button may mean something else: let go of it all.
+  const epoch = useMemo(() => ({ jogMode, mapping }), [jogMode, mapping]);
   useGamepadJog({
-    enabled: jogMode !== "Joint" && !programRunning,
+    listening, epoch,
+    isActive: gamepad.isActive,
     onXY: onJoyChange,
     onXYRelease: onJoyRelease,
     onZ: onJoyZChange,
     onZRelease: onJoyZRelease,
-    onRzStart: (dir) => startCartesian("rz", dir),
-    onRzStop: (dir) => stopCartesian("rz", dir),
+    onButtonDown: gamepad.onButtonDown,
+    onButtonUp: gamepad.onButtonUp,
+    onTrigger: gamepad.onTrigger,
+    onReleaseAll: gamepad.onReleaseAll,
   });
   // Keyboard (web): same gating as the gamepad — XYZ / Tool only, never while a program runs.
   useKeyboardJog({
@@ -250,22 +289,26 @@ export default function JogPad({ jogMode, selectedSpeed, speedOverrides, padStyl
   });
 
   // ── Render ────────────────────────────────────────────────────────────────────
-  if (jogMode === "Joint") {
-    return <JointJogPanel onStart={startJoint} onStopAxis={stopJoint} maxHeight={maxHeight} />;
-  }
-  if (joystick) {
-    return (
-      <CartesianJoystickPanel
-        onJoyChange={onJoyChange}
-        onJoyRelease={onJoyRelease}
-        onJoyZChange={onJoyZChange}
-        onJoyZRelease={onJoyZRelease}
-        onStart={startCartesian}
-        onStopAxis={stopCartesian}
-        maxHeight={maxHeight}
-        width={width}
-      />
-    );
-  }
-  return <CartesianJogPanel onStart={startCartesian} onStopAxis={stopCartesian} maxHeight={maxHeight} width={width} />;
+  const panel = jogMode === "Joint" ? (
+    <JointJogPanel onStart={startJoint} onStopAxis={stopJoint} maxHeight={maxHeight} />
+  ) : joystick ? (
+    <CartesianJoystickPanel
+      onJoyChange={onJoyChange}
+      onJoyRelease={onJoyRelease}
+      onJoyZChange={onJoyZChange}
+      onJoyZRelease={onJoyZRelease}
+      onStart={startCartesian}
+      onStopAxis={stopCartesian}
+      maxHeight={maxHeight}
+      width={width}
+    />
+  ) : (
+    <CartesianJogPanel onStart={startCartesian} onStopAxis={stopCartesian} maxHeight={maxHeight} width={width} />
+  );
+  return (
+    <>
+      {panel}
+      <GamepadNoticeView notice={gamepad.notice} />
+    </>
+  );
 }

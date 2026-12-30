@@ -12,6 +12,8 @@ import type { SrsCompletionData } from "./srsCompletions";
 export type CodeEditorProps = {
   initialText: string;
   readOnly?: boolean;
+  /** What is being edited; fixed for the editor's life. Default "srs". */
+  language?: "srs" | "gcode";
   problems?: TextProblem[];
   /** The running step's lines; `paused` tints it stronger (a breakpoint stop). */
   runningLines?: EditorLineRange | null;

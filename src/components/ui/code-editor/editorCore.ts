@@ -3,7 +3,7 @@
 // scripts/build-code-editor.mjs) into the HTML the native WebView loads, so web and phones run
 // the very same editor. Commands and events are the bridge.ts contract.
 
-import { Compartment, EditorSelection, EditorState, RangeSet, StateEffect, StateField, type Extension } from "@codemirror/state";
+import { Compartment, EditorSelection, EditorState, Prec, RangeSet, StateEffect, StateField, type Extension } from "@codemirror/state";
 import {
   Decoration, type DecorationSet, EditorView, GutterMarker, drawSelection, gutter, highlightActiveLine,
   highlightActiveLineGutter, keymap, lineNumbers, tooltips,
@@ -12,14 +12,16 @@ import { HighlightStyle, StreamLanguage, bracketMatching, indentOnInput, indentU
 import { tags as t } from "@lezer/highlight";
 import { defaultKeymap, history, historyKeymap, indentLess, indentMore, indentWithTab, redo, toggleComment, undo } from "@codemirror/commands";
 import {
-  autocompletion, closeBrackets, closeBracketsKeymap, completionKeymap, snippet, startCompletion,
+  autocompletion, closeBrackets, closeBracketsKeymap, closeCompletion, completionKeymap, completionStatus, pickedCompletion,
+  selectedCompletionIndex, snippet, startCompletion,
   type Completion, type CompletionContext, type CompletionResult,
 } from "@codemirror/autocomplete";
 import { type Diagnostic, lintGutter, setDiagnostics } from "@codemirror/lint";
 import type { TextProblem } from "@/src/models/robotModels";
 import type { EditorCommand, EditorController, EditorEvent, EditorLineRange } from "./bridge";
+import { gcodeStreamParser } from "./gcodeTokens";
 import { type SrsKeywords, srsKeywords, srsStreamParser } from "./srsTokens";
-import { type SrsCompletionData, srsCompletionsAt } from "./srsCompletions";
+import { asksForValue, type SrsCompletion, type SrsCompletionData, srsCompletionsAt } from "./srsCompletions";
 
 type Box = { left: number; right: number; top: number; bottom: number };
 
@@ -28,21 +30,28 @@ type Box = { left: number; right: number; top: number; bottom: number };
  * narrow screen CodeMirror's default drops it under the selected row, on top of the rest of the
  * list — so put it below the whole list instead (or above it when the space below is short).
  */
-function positionInfo(_view: EditorView, list: Box, _option: Box, info: Box, space: Box) {
+function positionInfo(view: EditorView, list: Box, _option: Box, info: Box, space: Box) {
   const gap = 4;
+  // The line being typed on, which it must never cover. The list is right above or right below it.
+  const caret = view.coordsAtPos(view.state.selection.main.head) ?? { top: list.top, bottom: list.top };
+  const listAbove = list.bottom <= caret.top + 4;
   const infoW = info.right - info.left, infoH = info.bottom - info.top;
   const spaceRight = space.right - list.right, spaceLeft = list.left - space.left;
   if (infoW + gap <= spaceRight) {
-    return { style: `top: 0; max-width: ${Math.min(400, spaceRight - gap)}px`, class: "cm-completionInfo-right" };
+    return { style: `${listAbove ? "bottom" : "top"}: 0; max-width: ${Math.min(400, spaceRight - gap)}px`, class: "cm-completionInfo-right" };
   }
   if (infoW + gap <= spaceLeft) {
-    return { style: `top: 0; max-width: ${Math.min(400, spaceLeft - gap)}px`, class: "cm-completionInfo-left" };
+    return { style: `${listAbove ? "bottom" : "top"}: 0; max-width: ${Math.min(400, spaceLeft - gap)}px`, class: "cm-completionInfo-left" };
   }
   const maxWidth = Math.min(400, space.right - list.left - 8);
-  const listH = list.bottom - list.top;
-  const below = space.bottom - list.bottom >= infoH + gap || space.bottom - list.bottom >= list.top - space.top;
+  // Past the list and the typed line, on the side with room; scrolls when neither side has enough.
+  const from = Math.max(list.bottom, caret.bottom) + gap, until = Math.min(list.top, caret.top) - gap;
+  const roomBelow = space.bottom - from, roomAbove = until - space.top;
+  const below = roomBelow >= infoH || roomBelow >= roomAbove;
+  const room = Math.floor(Math.max(below ? roomBelow : roomAbove, 0));
+  if (room < 24) return { style: "top: -1e6px", class: "cm-completionInfo-below" };
   return {
-    style: `${below ? "top" : "bottom"}: ${listH + gap}px; left: 0; max-width: ${maxWidth}px`,
+    style: `${below ? `top: ${from - list.top}` : `bottom: ${list.bottom - until}`}px; left: 0; max-width: ${maxWidth}px; max-height: ${room}px; box-sizing: border-box; overflow-y: auto`,
     class: "cm-completionInfo-below",
   };
 }
@@ -50,6 +59,8 @@ function positionInfo(_view: EditorView, list: Box, _option: Box, info: Box, spa
 export type SrsEditorOptions = {
   text?: string;
   readOnly?: boolean;
+  /** Colouring and comments; "gcode" also has no suggestions or breakpoints. Default "srs". */
+  language?: "srs" | "gcode";
   onEvent: (e: EditorEvent) => void;
 };
 
@@ -223,12 +234,21 @@ const COMPLETION_TYPE: Record<string, string> = {
   value: "enum", variable: "variable", property: "property", io: "variable", function: "function",
 };
 
+/** Enter with nothing typed and nothing chosen in the list is a new line, not the first suggestion. */
+function leaveUntouchedList(view: EditorView): boolean {
+  const head = view.state.selection.main.head;
+  if (completionStatus(view.state) === "active" && !selectedCompletionIndex(view.state)
+    && !/[\w$".]/.test(view.state.sliceDoc(Math.max(0, head - 1), head))) closeCompletion(view);
+  return false;
+}
+
 // ── The editor ────────────────────────────────────────────────────────────────
 
 export function createSrsEditor(parent: HTMLElement, opts: SrsEditorOptions): EditorController {
   let data: SrsCompletionData | null = null;
   let keywords: SrsKeywords = srsKeywords();
   let bottomInset = 0;
+  let lastPick = 0;
   let readOnly = !!opts.readOnly;
   let applyingExternal = false;
   const emit = (e: EditorEvent) => { try { opts.onEvent(e); } catch { /* host gone */ } };
@@ -237,7 +257,10 @@ export function createSrsEditor(parent: HTMLElement, opts: SrsEditorOptions): Ed
   const languageConf = new Compartment();
   const editableConf = new Compartment();
   const marginsConf  = new Compartment();
-  const makeLanguage = () => StreamLanguage.define(srsStreamParser(() => keywords));
+  const gcode = opts.language === "gcode";
+  const makeLanguage = (): Extension => gcode
+    ? StreamLanguage.define(gcodeStreamParser)
+    : StreamLanguage.define(srsStreamParser(() => keywords));
 
   const source = (ctx: CompletionContext): CompletionResult | null => {
     const line = ctx.state.doc.lineAt(ctx.pos);
@@ -249,11 +272,41 @@ export function createSrsEditor(parent: HTMLElement, opts: SrsEditorOptions): Ed
       detail: i.detail,
       info: i.info,
       type: COMPLETION_TYPE[i.kind] ?? "text",
-      apply: i.snippet ? snippet(i.snippet) : i.insert,
+      apply: applyCompletion(i),
       boost: -n,
     }));
     return { from: line.from + r.from, to: line.from + Math.max(r.to, ctx.pos - line.from), options, filter: false };
   };
+
+  /** Puts a suggestion in and, when a value comes next, suggests what fits there. */
+  function applyCompletion(i: SrsCompletion): Completion["apply"] {
+    const put = insertCompletion(i);
+    // Choosing one can open the next list under the same finger: one tap only ever chooses once.
+    return (v, completion, from, to) => {
+      if (Date.now() - lastPick < 300) return;
+      lastPick = Date.now();
+      put(v, completion, from, to);
+    };
+  }
+
+  function insertCompletion(i: SrsCompletion): (v: EditorView, completion: Completion, from: number, to: number) => void {
+    if (i.snippet) return (v, completion, from, to) => {
+      snippet(i.snippet!)(v, completion, from, to);
+      if (i.then) startCompletion(v);
+    };
+    return (v, completion, from, to) => {
+      v.dispatch({
+        changes: { from, to, insert: i.insert }, selection: { anchor: from + i.insert.length },
+        annotations: pickedCompletion.of(completion), scrollIntoView: true, userEvent: "input.complete",
+      });
+      // `MoveC Pick1|, via=`: on to the next setting still waiting for its value.
+      const line = v.state.doc.lineAt(v.state.selection.main.head);
+      const at = v.state.selection.main.head - line.from;
+      const next = i.kind === "name" ? /^\s*,\s*\w+=(?=\s*(?:,|$))/.exec(line.text.slice(at)) : null;
+      if (next) v.dispatch({ selection: { anchor: line.from + at + next[0].length } });
+      if (next || i.then) startCompletion(v);
+    };
+  }
 
   const breakpointGutter = gutter({
     class: "cm-bp-gutter",
@@ -270,7 +323,7 @@ export function createSrsEditor(parent: HTMLElement, opts: SrsEditorOptions): Ed
 
   const extensions: Extension[] = [
     breakpointField,
-    breakpointGutter,
+    ...(gcode ? [] : [breakpointGutter]),
     lineNumbers(),
     lintGutter(),
     highlightActiveLineGutter(),
@@ -288,7 +341,9 @@ export function createSrsEditor(parent: HTMLElement, opts: SrsEditorOptions): Ed
     baseTheme,
     touchTooltipPlacement(),
     runLineField,
-    autocompletion({ override: [source], activateOnTyping: true, icons: false, maxRenderedOptions: 40, positionInfo }),
+    // Before the list, whose own Enter has the same precedence.
+    ...(gcode ? [] : [Prec.highest(keymap.of([{ key: "Enter", run: leaveUntouchedList }]))]),
+    ...(gcode ? [] : [autocompletion({ override: [source], activateOnTyping: true, icons: false, maxRenderedOptions: 40, positionInfo })]),
     keymap.of([
       ...closeBracketsKeymap, ...completionKeymap, ...defaultKeymap, ...historyKeymap, indentWithTab,
       { key: "Mod-/", run: toggleComment },
@@ -428,6 +483,7 @@ export function createSrsEditor(parent: HTMLElement, opts: SrsEditorOptions): Ed
         }
         snippet(cmd.template)(view, null, from, to);
         view.focus();
+        if (asksForValue(cmd.template)) startCompletion(view);
         return;
       }
       case "jumpTo": {

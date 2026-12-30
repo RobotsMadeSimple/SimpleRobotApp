@@ -1,25 +1,29 @@
-// The programming manual's contents: search, chapters by part and the instruction reference.
+// A manual's contents: search and chapters, plus the instruction reference for the programming manual.
+// ?manual=gcode opens the G-code one.
 
+import { useLocalSearchParams } from "expo-router";
 import { View } from "react-native";
 
 import { ManualContentsView } from "@/src/components/docs/ManualContentsView";
 import { PageHeader, Screen, colors } from "@/src/components/ui/kit";
 import { usePaneLayout } from "@/src/components/ui/responsive";
+import { MANUALS } from "@/src/docs/manual";
 import { manualBack, openManual } from "@/src/docs/navigation";
 
 export default function ManualScreen() {
+  const which = useLocalSearchParams<{ manual?: string }>().manual === "gcode" ? "gcode" : "program";
   const desktop = usePaneLayout() === "desktop";
   return (
     <View style={{ flex: 1, backgroundColor: colors.background }}>
       <PageHeader
-        title="Programming Manual"
-        subtitle="How programs work, and every instruction with its parameters"
-        crumbs={[{ label: "Program", href: "/program" }, { label: "Manual" }]}
+        title={MANUALS[which].title}
+        subtitle={MANUALS[which].subtitle}
+        crumbs={[{ label: "Program", href: "/program" }, { label: MANUALS[which].title }]}
         onBack={() => manualBack("/program")}
         connection={false}
       />
       <Screen>
-        <ManualContentsView onNavigate={openManual} twoColumn={desktop} />
+        <ManualContentsView key={which} manual={which} onNavigate={openManual} twoColumn={desktop} />
       </Screen>
     </View>
   );

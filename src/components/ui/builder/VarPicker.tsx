@@ -47,9 +47,12 @@ export function createLabel(spec: VarCreateSpec): string {
   return spec.type;
 }
 
+const newVariableLabel = (spec: VarCreateSpec) =>
+  createLabel(spec) === "variable" ? "New variable" : `New ${createLabel(spec)} variable`;
+
 // ── Variable picker modal ─────────────────────────────────────────────────────
 
-export type VarKind = "number" | "boolean" | "list" | "flags" | "points" | "objects" | "string" | "image" | "computed";
+export type VarKind = "number" | "boolean" | "point" | "list" | "flags" | "points" | "objects" | "string" | "image" | "computed";
 
 /**
  * The chip a variable wears. Lists are one type now, so the kind comes from the element
@@ -60,6 +63,7 @@ export function varKind(v: ProgramVariable): VarKind {
   // Checked first: a computed variable carries no stored-kind flags except isBoolean,
   // and "this is a formula, not a slot" is the distinction that matters in a picker.
   if (v.isComputed) return "computed";
+  if (v.isPoint) return "point";
   const list = variableList(v);
   if (list) {
     if (list.elementType === "Point")   return "points";
@@ -85,6 +89,7 @@ export const VAR_KIND_META: Record<
   // Distinct from BOOL so a list of flags is not mistaken for a single one — the two
   // differ by needing an index, which is exactly the mistake the chip should prevent.
   flags:   { label: "FLAGS", color: "#16a34a", bg: "#f0fdf4", border: "#bbf7d0" },
+  point:   { label: "POINT", color: "#0891b2", bg: "#ecfeff", border: "#a5f3fc" },
   points:  { label: "PTS",  color: "#0891b2", bg: "#ecfeff", border: "#a5f3fc" },
   objects: { label: "OBJ",  color: "#0d9488", bg: "#f0fdfa", border: "#99f6e4" },
   string:  { label: "STR",  color: "#ea580c", bg: "#fff7ed", border: "#fed7aa" },
@@ -275,10 +280,10 @@ export function VarPickerModal({
                 onPress={() => setCreateOpen(true)}
                 activeOpacity={0.7}
                 accessibilityRole="button"
-                accessibilityLabel={`New ${createLabel(create!)} variable`}
+                accessibilityLabel={newVariableLabel(create!)}
               >
                 <Plus size={15} color={colors.textFaint} />
-                <Text style={ms.modAddText}>New {createLabel(create!)} variable</Text>
+                <Text style={ms.modAddText}>{newVariableLabel(create!)}</Text>
               </TouchableOpacity>
             )}
 

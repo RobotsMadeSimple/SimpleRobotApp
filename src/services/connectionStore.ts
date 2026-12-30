@@ -113,6 +113,22 @@ function collapse(list: ConnEntry[]): ConnEntry[] {
   return out;
 }
 
+/**
+ * Drops recents that another robot has replaced: every address they were known on has since answered
+ * as a different robot (a controller set up again gets a new serial, a network hands its address to
+ * another one), so there is nowhere left to reach them. Starred robots stay, and so does the newest
+ * entry, which may be on its way to taking an address over. Discovery lists a dropped robot again if
+ * it turns up elsewhere.
+ */
+function dropReplaced(list: ConnEntry[]): ConnEntry[] {
+  return list.filter((e, i) => {
+    if (i === 0 || saved.some(s => sameRobot(s, e))) return true;
+    return !addressesOf(e).every(a => list.some((o, j) => j !== i && addressesOf(o).some(b =>
+      addrKey(b.ip, b.port) === addrKey(a.ip, a.port)
+      && (b.lastSeen > a.lastSeen || (b.lastSeen === a.lastSeen && j < i)))));
+  });
+}
+
 type Listener = () => void;
 const listeners = new Set<Listener>();
 let recents: ConnEntry[] = [];
@@ -141,8 +157,8 @@ function ensureLoaded(): Promise<void> {
       ]);
       // Older builds stored one entry per address; collapsing merges those by serial (the
       // per-address entries become one robot with all of their addresses). Nothing is dropped.
-      recents = collapse(parse(r)).slice(0, MAX_RECENTS);
       saved   = collapse(parse(s));
+      recents = dropReplaced(collapse(parse(r))).slice(0, MAX_RECENTS);
       // One-time migration: fold the old single "last manual ip" into recents.
       if (legacy && !recents.some(x => addressesOf(x).some(a => a.ip === legacy))) {
         recents = [manualRobot(legacy), ...recents].slice(0, MAX_RECENTS);
@@ -322,8 +338,8 @@ export async function enrichByAddress(
       addresses:    addrs.map(a => (addrKey(a.ip, a.port) === k ? { ...a, lastSeen: now } : a)),
     }];
   }));
-  recents = apply(recents).slice(0, MAX_RECENTS);
   saved   = apply(saved);
+  recents = dropReplaced(apply(recents)).slice(0, MAX_RECENTS);
   if (JSON.stringify([recents, saved]) !== before) { emit(); await persist(); }
 }
 

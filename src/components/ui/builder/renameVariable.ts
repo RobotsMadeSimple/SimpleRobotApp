@@ -50,6 +50,12 @@ const BARE_NAME_KEYS = new Set<string>([
 // field walk below skips them and a new body kind is covered without touching this file.
 const BODY_KEYS = new Set<string>(STEP_LIST_ROLES);
 
+/** A bare name, or one axis of a point (`p.z`). */
+function renameBareName(name: string, oldName: string, newName: string): string {
+  const [base, ...axis] = name.split(".");
+  return base.toLowerCase() === oldName.toLowerCase() ? [newName, ...axis].join(".") : name;
+}
+
 /** The bare name a list/image/variable plugin param stores, or the text as typed otherwise. */
 function renameParamValue(text: string, oldName: string, newName: string): string {
   const bare = text.trim().replace(/^\$/, "");
@@ -83,7 +89,7 @@ function walk<T>(node: T, oldName: string, newName: string): T {
         out[k] = params;
       } else if (typeof v === "string") {
         out[k] = BARE_NAME_KEYS.has(k)
-          ? (v.toLowerCase() === oldName.toLowerCase() ? newName : v)
+          ? renameBareName(v, oldName, newName)
           : renameRefsInExpr(v, oldName, newName);
       } else {
         out[k] = walk(v, oldName, newName);

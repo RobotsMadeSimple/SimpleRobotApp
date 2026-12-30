@@ -10,11 +10,6 @@ import { useConveyors, useConveyorStatus, useConveyorsSupported } from "@/src/pr
 import { robotClient } from "@/src/services/RobotConnectService";
 import { MoveHorizontal, Plus } from "lucide-react-native";
 import { StyleSheet, View } from "react-native";
-import { Space3DToggle, SpaceList3DLayout, useRememberedFlag } from "@/src/components/space/space3d";
-import type { Cell3DOptions } from "@/src/components/ui/cell3d/bridge";
-
-// The optional 3D view: the conveyors (belt, window, live parts) in the cell; nothing else drawn.
-const VIEW3D_OPTIONS: Cell3DOptions = { points: false, locals: false, sets: false, toggles: ["points", "locals"], fit: "robot" };
 
 function sourceText(c: Conveyor) {
   switch (c.source.kind) {
@@ -66,8 +61,7 @@ export default function ConveyorsPage() {
   const pushOnce = usePushOnce();
   const conveyors = useConveyors();
   const supported = useConveyorsSupported();
-  const [show3d, setShow3d] = useRememberedFlag("space.conveyors.view3d", false);
-  const twoCol = usePaneLayout() === "desktop" && !show3d;
+  const twoCol = usePaneLayout() === "desktop";
 
   const open = (c: Conveyor) => pushOnce(`/space/conveyor-edit?id=${encodeURIComponent(c.id)}`);
 
@@ -84,8 +78,7 @@ export default function ConveyorsPage() {
   return (
     <View style={s.page}>
       <NotConnectedOverlay />
-      <PageHeader title="Conveyor Tracking" subtitle="Belts the robot tracks moving parts on" right={<Space3DToggle on={show3d} onChange={setShow3d} />} />
-      <SpaceList3DLayout show={show3d} persistKey="space-conveyors" options={VIEW3D_OPTIONS}>
+      <PageHeader title="Conveyor Tracking" subtitle="Belts the robot tracks moving parts on" />
       <Screen>
         <SectionHeader
           title="Conveyors"
@@ -122,7 +115,6 @@ export default function ConveyorsPage() {
           onPress={() => pushOnce("/space/conveyor-edit")}
         />
       </Screen>
-      </SpaceList3DLayout>
     </View>
   );
 }

@@ -1,6 +1,6 @@
 import type { StyleProp, ViewStyle } from "react-native";
 
-import type { Cell3DObjectSel, Cell3DOptions, Cell3DPreview, Cell3DSet, Cell3DTarget, Cell3DTheme, Cell3DViewName } from "./bridge";
+import type { Cell3DObjectSel, Cell3DOptions, Cell3DPath, Cell3DPlayback, Cell3DPreview, Cell3DSet, Cell3DTarget, Cell3DTheme, Cell3DViewName } from "./bridge";
 import type { CellFixture, CellTool } from "./cellTypes";
 
 /** Live scene-editor override: replaces the active cell's tools / fixtures / parts without a server round-trip. */
@@ -30,6 +30,8 @@ export type Cell3DViewProps = {
   preview?: Cell3DPreview | null;
   /** Scene-editor live preview: override the active cell's tools / fixtures (null = show the real cell). */
   cellOverride?: Cell3DOverride;
+  /** Makes the name chip a button for choosing the workcell. */
+  onPickCell?: () => void;
   /** A tap on a marker (null = on empty space). */
   onPick?: (target: Cell3DTarget | null) => void;
   /** Select a prop / part in the scene from the toolbar (null = clear); drives the solid outline / gizmo. */
@@ -48,6 +50,11 @@ export type Cell3DViewProps = {
   captureSubject?: "view" | "tool";
   /** Frame the camera on a prop/part — `n` bumps to re-trigger (e.g. after adding a part). */
   focusObject?: { target: Cell3DObjectSel; n: number } | null;
+  /** A tool path to draw (null = none). Keep the same object until it changes: it can be large. */
+  path?: Cell3DPath | null;
+  /** Playback of the path; `n` bumps to send it (see the `play` command). */
+  play?: { playing?: boolean; t?: number | null; rate?: number; n: number } | null;
+  onPlay?: (state: Cell3DPlayback) => void;
   /** A PNG snapshot of the view (data URL), in reply to a `captureToken`. `token` echoes the request. */
   onViewCapture?: (dataUrl: string, token?: string) => void;
 };

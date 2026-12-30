@@ -53,7 +53,8 @@ export const COMPARISON_CHIPS: OpChip[] = [
  */
 export function variableToken(v: ProgramVariable): string {
   const list = variableList(v);
-  return !list                               ? `$${v.name}`
+  return v.isPoint                           ? `$${v.name}.x`
+    : !list                                  ? `$${v.name}`
     : hasScalarElements(list.elementType)    ? `$${v.name}[0]`
     : list.elementType === "Point"           ? `$${v.name}[0].x`
     : `$${v.name}[0].${Object.keys(list.items[0] ?? {})[0] ?? "field"}`;
@@ -450,6 +451,8 @@ export type ExpressionFieldProps = {
   /** Tint for expression text — lets a screen keep its own accent. */
   accent?: string;
   clearable?: boolean;
+  /** False where the value is not a number or text the live preview can show (a whole point). */
+  preview?: boolean;
 };
 
 /**
@@ -465,7 +468,7 @@ export type ExpressionFieldProps = {
 export function ExpressionField({
   value, onChange, title, placeholder,
   variables, contextVariables, contextLabel, extraOps,
-  style, accent = accents.purple, clearable = true,
+  style, accent = accents.purple, clearable = true, preview = true,
 }: ExpressionFieldProps) {
   const env = useExpressionEnv();
   const registry = useActiveFieldRegistry();
@@ -483,7 +486,7 @@ export function ExpressionField({
   const [caret, setCaret] = useState(value.length);   // completions depend on the caret, so track it in state
   const wide = useIsWide();
   const isExpr = isExpressionText(value);
-  const live = useLiveValue(env, value, worthEvaluating(value));
+  const live = useLiveValue(env, value, preview && worthEvaluating(value));
   // Insert affordance is clutter when you're not editing — show it only while the field is focused
   // (or the helper it launched is open, so tapping it doesn't make the row vanish mid-tap).
   const showChips = focused || helperOpen;
@@ -501,7 +504,7 @@ export function ExpressionField({
   const fallback = useMemo(() => {
     if (completion) return null;
     const before = value.slice(0, Math.min(caret, value.length));
-    const atValueStart = before.length === 0 || /[\s(,+\-*/<>=!&|]$/.test(before);
+    const atValueStart = before.length === 0 || /[\s(,+\-*/×÷−<>=!&|]$/.test(before);
     if (!atValueStart) return null;
     const items = localVars.map(v => ({
       kind: "variable" as const, label: "$" + v.name, insert: variableToken(v), computed: v.isComputed,

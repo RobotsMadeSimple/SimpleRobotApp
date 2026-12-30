@@ -1,10 +1,21 @@
-import { RobotStatus } from "./robotModels";
+import { ProgramSummary, RobotStatus } from "./robotModels";
 
 // A program is "running" while it is actively executing (not merely Ready/Stopped/Complete).
 const RUNNING_STATES = new Set(["Running", "Starting", "Finishing", "Stopping"]);
 
 export function robotIsRunningProgram(status: RobotStatus): boolean {
   return (status.programs ?? []).some(p => RUNNING_STATES.has(p.status));
+}
+
+/** The programs that are running and can move the robot: background programs skip every motion step. */
+export function runningMainPrograms(status: RobotStatus): ProgramSummary[] {
+  const background = new Set((status.backgroundPrograms ?? []).map(b => b.name));
+  return (status.programs ?? []).filter(p => RUNNING_STATES.has(p.status) && !background.has(p.name));
+}
+
+/** Whether the homing sequence is under way. */
+export function robotIsHoming(status: RobotStatus): boolean {
+  return !!status.homingState && status.homingState !== "WaitingForStart";
 }
 
 /**

@@ -17,7 +17,7 @@ import Animated, {
 } from "react-native-reanimated";
 import {
   ArrowRight, Check, ChevronDown, ChevronRight, ClipboardPaste, Copy, GripVertical,
-  MoreVertical, Plus, Power, StickyNote,
+  MoreVertical, Plus, Power, StickyNote, Trash2,
 } from "lucide-react-native";
 import { Point, ProgramStep, ProgramVariable, isStepEnabled } from "@/src/models/robotModels";
 import { sharedStyles } from "./builderStyles";
@@ -141,6 +141,7 @@ export function StepRow({
   onRowLayout,
   onEdit,
   onCopy,
+  onDelete,
   onMore,
   onToggleEnabled,
   onInsertAfter,
@@ -178,7 +179,9 @@ export function StepRow({
   onRowLayout?: (e: { nativeEvent: { layout: { height: number } } }) => void;
   onEdit: () => void;
   onCopy: () => void;
-  /** Opens the row's actions (run from here, breakpoint, delete, …). */
+  /** Asks first, then removes the step. */
+  onDelete: () => void;
+  /** Opens the row's actions (run from here, breakpoint, disable, …). */
   onMore: () => void;
   onToggleEnabled: () => void;
   onInsertAfter: () => void;
@@ -253,7 +256,7 @@ export function StepRow({
   const category      = categoryForStep(step.type);
   const isNote        = step.type === "Note";
   const isSection     = isNote && step.noteStyle === "section";
-  const detail        = isNote ? null : stepDetail(step, undefined, undefined, points);
+  const detail        = isNote ? null : stepDetail(step, undefined, undefined, points, variables);
   const detailLines   = detail ? detail.split("\n") : [];
   const showName      = !(isSetSpeed || isIfCondition) || !!step.name;
   const bodyCompact   = !!expanded;
@@ -266,14 +269,20 @@ export function StepRow({
 
   const actions = !selectMode && (
     <>
-      <TouchableOpacity onPress={onToggleEnabled} hitSlop={8} style={sharedStyles.cardAction} activeOpacity={0.7}
-        accessibilityRole="switch" accessibilityState={{ checked: !disabled }}
-        accessibilityLabel={disabled ? "Enable step" : "Disable step"}>
-        <Power size={15} color={disabled ? colors.danger : colors.textFaint} />
-      </TouchableOpacity>
+      {/* Disable lives in the ⋮ menu; a disabled step shows the button, to turn it back on. */}
+      {disabled && (
+        <TouchableOpacity onPress={onToggleEnabled} hitSlop={8} style={sharedStyles.cardAction} activeOpacity={0.7}
+          accessibilityRole="button" accessibilityLabel="Enable step">
+          <Power size={15} color={colors.danger} />
+        </TouchableOpacity>
+      )}
       <TouchableOpacity onPress={onCopy} hitSlop={8} style={sharedStyles.cardAction} activeOpacity={0.7}
         accessibilityRole="button" accessibilityLabel="Copy step">
         <Copy size={15} color={colors.textFaint} />
+      </TouchableOpacity>
+      <TouchableOpacity onPress={onDelete} hitSlop={8} style={sharedStyles.cardAction} activeOpacity={0.7}
+        accessibilityRole="button" accessibilityLabel="Delete step">
+        <Trash2 size={15} color={colors.textFaint} />
       </TouchableOpacity>
       <TouchableOpacity onPress={onMore} hitSlop={8} style={sharedStyles.cardAction} activeOpacity={0.7}
         accessibilityRole="button" accessibilityLabel="Step actions">

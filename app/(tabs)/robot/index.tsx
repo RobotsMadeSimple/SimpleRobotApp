@@ -1,4 +1,4 @@
-import { RobotCard } from "@/src/components/ui/RobotCards";
+import { AddressList, ReachDot, RobotCard } from "@/src/components/ui/RobotCards";
 import {
   Button,
   buttonTextColor,
@@ -19,7 +19,8 @@ import {
 import { usePaneLayout } from "@/src/components/ui/responsive";
 import { RobotInfo } from "@/src/models/robotModels";
 import { useRobots, useSelectedRobot } from "@/src/providers/RobotProvider";
-import { addressesOf, isSaved, manualRobot, parseManualAddress, robotKey, sameRobot, removeRecent, toggleSaved, useConnectionStore } from "@/src/services/connectionStore";
+import { isSaved, manualRobot, parseManualAddress, robotKey, sameRobot, removeRecent, toggleSaved, useConnectionStore } from "@/src/services/connectionStore";
+import { useAllAvailability, useAvailabilityChecks } from "@/src/services/robotAvailability";
 import { connectToRobot } from "@/src/services/robotConnect";
 import { ChevronDown, ChevronUp, Clock, QrCode, Radar, Star, Wifi, WifiOff, X } from "lucide-react-native";
 import { router } from "expo-router";
@@ -28,35 +29,37 @@ import { ActivityIndicator, Pressable, StyleSheet, Text, TouchableOpacity, View 
 import ConnectedRobot from "./connected-robot";
 
 export default function Robot() {
-  const robots        = useRobots();
   const selectedRobot = useSelectedRobot();
+  // The dashboard is drawn in place at the tab's root route rather than on a screen of its own.
+  // Redirecting (a replace) used to push the `index` route then replace it with `connected-robot`, so
+  // re-tapping the already-focused Robot tab (which resets to the initial route `index`) stacked a
+  // duplicate `connected-robot` entry and made Back appear to re-open About. Keeping it on `index`
+  // keeps the initial route stable and never leaves the tab blank on disconnect.
+  return selectedRobot ? <ConnectedRobot /> : <ConnectScreen />;
+}
+
+function ConnectScreen() {
+  const robots = useRobots();
   const { recents, saved } = useConnectionStore();
   const [manualIp, setManualIp] = useState("");
   const [showRecent, setShowRecent] = useState(false);
   // The recent row whose other addresses are expanded (by robot key).
   const [openAddrs, setOpenAddrs] = useState<string | null>(null);
 
-  // Hooks must run unconditionally every render, so this is read before the
-  // early Redirect below even though only the non-redirect branch needs it.
   // Two columns only at desktop (≥1100); below that the NavRail sidebar is
   // already up, so a fixed 360px left column would squeeze the discovered-robots
   // list and truncate its cards — keep it single-column instead.
   const twoCol = usePaneLayout() === "desktop";
 
-  // Render the connected dashboard in place at the tab's root route rather than
-  // redirecting to a separate screen. Redirecting (a replace) used to push the
-  // `index` route then replace it with `connected-robot`, so re-tapping the
-  // already-focused Robot tab (which resets to the initial route `index`) stacked
-  // a duplicate `connected-robot` entry and made Back appear to re-open About.
-  // Keeping the dashboard on `index` keeps the initial route stable and never
-  // leaves the tab blank on disconnect.
-  if (selectedRobot) {
-    return <ConnectedRobot />;
-  }
+  // Check every entry shown anywhere on this screen, once each.
+  const listed = [...robots, ...saved, ...recents].filter((r, i, all) => all.findIndex(o => robotKey(o) === robotKey(r)) === i);
+  useAvailabilityChecks(listed);
+  const availability = useAllAvailability();
+  const available = listed.filter(r => availability(r).state === "online");
+  const availableCount = available.filter((r, i) => available.findIndex(o => sameRobot(o, r)) === i).length;
 
   // A remembered robot connects on the best of all its known addresses; `exact` uses just this one.
-  // No navigation needed — selecting a robot flips this screen to the connected dashboard in place
-  // (see the selectedRobot branch above).
+  // No navigation needed — selecting a robot flips this tab to the connected dashboard in place.
   function connectRobot(robot: RobotInfo, exact = false) {
     connectToRobot(robot, { exact });
   }
@@ -68,13 +71,12 @@ export default function Robot() {
     connectRobot(manualRobot(addr.host, addr.port), true);
   }
 
-  // The address a recent row shows: where discovery sees the robot now, else the one last used.
-  const shownAddress = (r: RobotInfo) => {
-    const live = robots.find(d => sameRobot(d, r));
-    return live ? { ip: live.ipAddress, port: live.port } : { ip: r.ipAddress, port: r.port };
-  };
-
-  const uniqueRobots = robots.filter((r, i) => robots.findIndex(o => sameRobot(o, r)) === i);
+  // The robots announcing themselves, plus remembered ones (typed address, station tag, VPN) that
+  // answer right now. One entry per robot, the announced one first. A robot that was switched off can
+  // stay announced for a long time, so one that answers on none of its addresses is left out; a
+  // starred one is then listed under Saved Robots.
+  const reachable: RobotInfo[] = [...robots.filter(r => availability(r).state !== "offline"), ...available];
+  const uniqueRobots = reachable.filter((r, i) => reachable.findIndex(o => sameRobot(o, r)) === i);
 
   // Label for a recent/saved entry: a learned robot name, else the raw address.
   const entryTitle = (r: RobotInfo) =>
@@ -134,26 +136,28 @@ export default function Robot() {
                 {recents.map(r => {
                   // One row per robot; its other addresses expand underneath.
                   const key = robotKey(r);
-                  const shown = shownAddress(r);
-                  const others = addressesOf(r).filter(a => a.ip !== shown.ip || a.port !== shown.port);
-                  const open = openAddrs === key && others.length > 0;
+                  const reach = availability(r);
+                  const shown = reach.best ?? { host: r.ipAddress, port: r.port };
+                  const others = reach.addresses.length - 1;
+                  const open = openAddrs === key && others > 0;
                   return (
                     <View key={key}>
                       <View style={styles.recentRow}>
-                        <TouchableOpacity style={styles.recentConnect} onPress={() => connectRobot(r)} activeOpacity={0.7}>
+                        <ReachDot state={reach.state} />
+                        <TouchableOpacity style={[styles.recentConnect, reach.state === "offline" && styles.dim]} onPress={() => connectRobot(r)} activeOpacity={0.7}>
                           <Text style={styles.recentName} numberOfLines={1}>{entryTitle(r)}</Text>
                           <Text style={styles.recentSub} numberOfLines={1}>
-                            {r.robotType ? `${r.robotType} · ` : ""}{shown.ip}:{shown.port}
+                            {r.robotType ? `${r.robotType} · ` : ""}{shown.host}:{shown.port}
                           </Text>
                         </TouchableOpacity>
-                        {others.length > 0 && (
+                        {others > 0 && (
                           <Pressable
                             onPress={() => setOpenAddrs(open ? null : key)}
                             hitSlop={8}
                             style={styles.moreChip}
                             accessibilityLabel={open ? "Hide other addresses" : "Show other addresses"}
                           >
-                            <Text style={styles.moreChipText}>+{others.length}</Text>
+                            <Text style={styles.moreChipText}>+{others}</Text>
                             {open
                               ? <ChevronUp   size={12} color={colors.textFaint} />
                               : <ChevronDown size={12} color={colors.textFaint} />}
@@ -169,17 +173,7 @@ export default function Robot() {
                           <X size={16} color={colors.textFaint} />
                         </Pressable>
                       </View>
-                      {open && others.map(a => (
-                        <TouchableOpacity
-                          key={`${a.ip}:${a.port}`}
-                          style={styles.addrRow}
-                          onPress={() => connectRobot({ ...r, ipAddress: a.ip, port: a.port }, true)}
-                          activeOpacity={0.7}
-                        >
-                          <Text style={styles.recentSub} numberOfLines={1}>{a.ip}:{a.port}</Text>
-                          <Text style={styles.addrConnect}>Connect</Text>
-                        </TouchableOpacity>
-                      ))}
+                      {open && <AddressList robot={r} addresses={reach.addresses} />}
                     </View>
                   );
                 })}
@@ -191,8 +185,8 @@ export default function Robot() {
 
       <View style={styles.statRow}>
         <StatTile
-          label="Robots Found"
-          value={uniqueRobots.length}
+          label="Available"
+          value={availableCount}
           icon={Radar}
           style={styles.statTile}
         />
@@ -206,15 +200,14 @@ export default function Robot() {
     </>
   );
 
-  // Dedupe: a saved robot that's also being discovered shows under "Discovered", so here we only
-  // list saved robots that aren't currently on the network — the reason the Saved list exists
-  // (reconnect to something you can't see right now). Matched by serial too, so a robot saved
-  // under its Tailscale address is hidden while it is discovered on the LAN.
-  const savedOffline = saved.filter(s => !robots.some(d => sameRobot(d, s)));
+  // A saved robot that is announcing itself or answering shows under "Discovered", so only the ones
+  // that can't be seen right now are listed here. Matched by serial too, so a robot saved under its
+  // Tailscale address is hidden while it is discovered on the LAN.
+  const savedOffline = saved.filter(s => !uniqueRobots.some(d => sameRobot(d, s)));
 
   // Starred (saved) robots sort to the top of the discovered list, then alphabetically. One row per
   // robot even if discovery reports it more than once (on several addresses).
-  const robotLabel = (r: typeof robots[number]) =>
+  const robotLabel = (r: RobotInfo) =>
     (r.robotName && r.robotName !== "Manual" ? r.robotName : r.ipAddress) ?? "";
   const sortedRobots = [...uniqueRobots].sort((a, b) => {
     const sa = isSaved(a) ? 0 : 1;
@@ -226,9 +219,9 @@ export default function Robot() {
   const savedSection = savedOffline.length > 0 ? (
     <>
       <SectionHeader
-        title="Saved (offline)"
+        title="Saved Robots"
         icon={Star}
-        right={<InfoTip text="Starred robots that aren't on the network right now — reconnect on any address they were reached on. Saved robots that are currently discovered appear under Discovered (with a filled star). Tap a star to remove one." />}
+        right={<InfoTip text="Starred robots that aren't answering right now. The app keeps checking every address each one was reached on, and moves a robot to Discovered Robots as soon as it answers. Tap a star to remove one." />}
       />
       <View>
         {savedOffline.map(r => <RobotCard key={robotKey(r)} robot={r} />)}
@@ -243,13 +236,13 @@ export default function Robot() {
         icon={Radar}
         right={
           <View style={styles.discoveredHeaderRight}>
-            {robots.length === 0 && <ActivityIndicator size="small" color={colors.accent} />}
-            <InfoTip text="Robots on the same network announce themselves automatically — no setup needed. If nothing shows up here, the robot may be on a different network or subnet (mDNS discovery doesn't cross routers or VPNs); connect by IP manually instead." />
+            {uniqueRobots.length === 0 && <ActivityIndicator size="small" color={colors.accent} />}
+            <InfoTip text="Robots on the same network announce themselves automatically — no setup needed. If yours doesn't show up, it may be on a different network or subnet (mDNS discovery doesn't cross routers or VPNs); connect by IP manually instead. Robots you connected to that way are listed here too whenever they answer. A robot that stops answering is hidden until it answers again, unless it is starred. Each robot shows the address the app will use: the best one that answers, with the local network before a VPN." />
           </View>
         }
       />
 
-      {robots.length === 0 ? (
+      {uniqueRobots.length === 0 ? (
         <EmptyState
           icon={<WifiOff size={32} color={colors.textFaint} />}
           title="Scanning for robots…"
@@ -326,6 +319,7 @@ const styles = StyleSheet.create({
     flex: 1,
     minWidth: 0,
   },
+  dim: { opacity: 0.4 },
   recentName: {
     ...type.body,
     color: colors.text,
@@ -354,21 +348,6 @@ const styles = StyleSheet.create({
     color: colors.textFaint,
     fontWeight: "600",
   },
-  addrRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: spacing.sm,
-    paddingVertical: spacing.xs,
-    paddingLeft: spacing.md,
-    paddingRight: 2,
-  },
-  addrConnect: {
-    ...type.caption,
-    color: colors.accent,
-    fontWeight: "600",
-    marginLeft: "auto",
-  },
-
   statRow:  { flexDirection: "row", gap: spacing.md },
   statTile: { flex: 1 },
 

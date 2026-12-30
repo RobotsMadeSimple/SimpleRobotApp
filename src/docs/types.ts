@@ -9,7 +9,7 @@ export type ManualChapterMeta = {
   id: string;
   /** The Markdown file's stem, e.g. "06-motion" (links between chapters use it). */
   file: string;
-  /** "1" … "18", or "A" … for appendices. */
+  /** "1" … "18", "A" … for appendices, "G1" … in the G-code manual. */
   number: string;
   title: string;
   /** Part id (manifest parts). */
@@ -18,7 +18,10 @@ export type ManualChapterMeta = {
   generated?: GeneratedSection;
 };
 
-export type ManualPart = { id: string; title: string; chapters: string[] };
+/** The programming manual, or the one for G-code programs. */
+export type ManualId = "program" | "gcode";
+
+export type ManualPart = { id: string; title: string; /** Set on a part that is a manual of its own. */ manual?: string; chapters: string[] };
 
 export type ManualManifest = {
   title: string;
@@ -61,6 +64,8 @@ export type RefParam = {
   showIf?: { field: string; in: string[] } | null;
   help: string;
   group?: string;
+  /** Every way to write it in text, each with what it means. */
+  forms?: { srs: string; text: string }[];
 };
 
 export type RefError = { code: string; label?: string; catchable?: boolean; when: string };

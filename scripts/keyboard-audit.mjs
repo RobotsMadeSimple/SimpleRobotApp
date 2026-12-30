@@ -94,6 +94,21 @@ const SCENARIOS = [
     },
   },
   {
+    // A tool with a welding torch: its sizes are the last fields of a long form.
+    name: "space — tool with a welding torch",
+    route: "/space/tool-edit",
+    open: async p => { await sleep(1500); await tap(p, "Add welding torch"); await sleep(600); },
+  },
+  {
+    name: "builder — Start Recording step modal",
+    route: "/program/builder",
+    open: async p => {
+      await tap(p, "Add Step"); await sleep(600);
+      await tap(p, "I/O", { exact: false, last: true }); await sleep(400);
+      await tap(p, "Start Recording"); await sleep(900);
+    },
+  },
+  {
     name: "builder — Loop (while) step modal",
     route: "/program/builder",
     open: async p => {
@@ -154,18 +169,18 @@ const SCENARIOS = [
   },
   {
     // A text-template field (Select Point → Variable) in a program with no variables yet: its
-    // insert chip offers "+ New string variable", opening the same editor from a 4th layer.
+    // insert chip offers "+ New point variable", opening the same editor from a 4th layer.
     name: "builder — new variable from the point expression",
     route: "/program/builder",
     open: async p => {
       await tap(p, "Add Step"); await sleep(600);
       await tap(p, "Motion", { exact: false }); await sleep(400);
       await tap(p, "Move Linear"); await sleep(900);
-      await tap(p, "Point", { exact: false }); await sleep(600);
-      await tap(p, "Variable"); await sleep(400);
+      await tap(p, "Current Position", { exact: false }); await sleep(600);
+      await tap(p, "Variable", { last: true }); await sleep(400);
       await p.getByPlaceholder("$target", { exact: false }).first().click(); await sleep(400);
-      await tap(p, "＋ $Variable"); await sleep(500);
-      await p.getByLabel("New string variable").first().click({ force: true }); await sleep(700);
+      await tap(p, "$Variable", { exact: false, last: true }); await sleep(500);
+      await p.getByLabel("New point variable").first().click({ force: true }); await sleep(700);
     },
   },
   {
@@ -184,6 +199,15 @@ const SCENARIOS = [
     name: "builder — Add Variable modal",
     route: "/program/builder",
     open: async p => { await tap(p, "Add Variable"); await sleep(800); },
+  },
+  {
+    name: "builder — Add Variable modal (point)",
+    route: "/program/builder",
+    open: async p => {
+      await tap(p, "Add Variable"); await sleep(800);
+      await tap(p, "Number"); await sleep(500);
+      await tap(p, "Point"); await sleep(600);
+    },
   },
   {
     name: "builder — program name + description (page)",
@@ -219,7 +243,16 @@ const SCENARIOS = [
     ["Try step (retries + own error code)", "Logic & Flow", "Try", async p => {
       await p.getByLabel("Add your own code").locator("visible=true").first().click({ force: true }); await sleep(400);
     }],
-    ["List step fields", "Variables & Timing", "List", async p => {
+    // A list made from the variable picker, which turns the form into the list actions.
+    ["Set Variable on a list (fields)", "Variables & Timing", "Set Variable", async p => {
+      await tap(p, "Select variable…"); await sleep(500);
+      await p.getByLabel("New variable").locator("visible=true").last().click({ force: true }); await sleep(600);
+      await p.getByPlaceholder("e.g. speed, pickHeight, counter").locator("visible=true").last().fill("auditList");
+      await tap(p, "Number", { last: true }); await sleep(500);       // the type
+      await tap(p, "List", { last: true }); await sleep(500);
+      await tap(p, "Numbers", { last: true }); await sleep(500);      // what it is a list of
+      await tap(p, "Objects", { last: true }); await sleep(500);
+      await tap(p, "Save", { last: true }); await sleep(800);
       await p.getByLabel("Add field row").locator("visible=true").first().click({ force: true }); await sleep(400);
     }],
     ["Set Speed Factor step", "Motion Settings", "Set Speed Factor"],
@@ -265,9 +298,27 @@ const SCENARIOS = [
       await tap(p, "Add Step"); await sleep(600);
       await tap(p, "Motion", { exact: false }); await sleep(400);
       await tap(p, "Move Linear"); await sleep(900);
-      await tap(p, "Point", { exact: false }); await sleep(600);
+      await tap(p, "Current Position", { exact: false }); await sleep(600);
       await p.getByLabel("Save current position as new point").locator("visible=true").first().click({ force: true }); await sleep(500);
     },
+  },
+  {
+    name: "jog — teach a new point",
+    route: "/control/jog",
+    open: async p => { await tap(p, "Teach"); await sleep(600); },
+  },
+  {
+    name: "jog — teach over a saved point (search)",
+    route: "/control/jog",
+    open: async p => {
+      await tap(p, "Teach"); await sleep(600);
+      await tap(p, "Select Existing"); await sleep(400);
+    },
+  },
+  {
+    name: "space — local calibration wizard setup (page)",
+    route: "/space/local-teach",
+    open: async () => { await sleep(800); },
   },
   {
     name: "space — grid teaching wizard setup (page)",
@@ -352,6 +403,80 @@ const SCENARIOS = [
         await p.screenshot({ path: file }).catch(() => {});
         report[report.length - 1].shot = file;
       }
+    },
+  },
+  // G-code editor: a line's own form, and the text view's full-screen editor.
+  {
+    name: "gcode — builder (page)",
+    route: "/program/gcode-editor",
+    open: async () => { await sleep(1500); },
+  },
+  {
+    name: "gcode — arc step",
+    route: "/program/gcode-editor",
+    open: async p => {
+      await sleep(1500); await tap(p, "Add Step"); await sleep(500);
+      await p.getByLabel(/^Motion —/).first().click({ force: true }); await sleep(300);
+      await p.getByLabel("Add Arc", { exact: true }).first().click({ force: true }); await sleep(600);
+    },
+  },
+  {
+    name: "gcode — code step",
+    route: "/program/gcode-editor",
+    open: async p => {
+      await sleep(1500); await tap(p, "Add Step"); await sleep(500);
+      await p.getByLabel(/^Notes & Code —/).first().click({ force: true }); await sleep(300);
+      await p.getByLabel("Add Code", { exact: true }).first().click({ force: true }); await sleep(600);
+    },
+  },
+  {
+    name: "gcode — step search",
+    route: "/program/gcode-editor",
+    open: async p => { await sleep(1500); await tap(p, "Add Step"); await sleep(500); },
+  },
+  {
+    name: "gcode — step added in text",
+    route: "/program/gcode-editor",
+    open: async p => {
+      await sleep(1500); await tap(p, "Text"); await sleep(1200); await tap(p, "Edit"); await sleep(900);
+      await p.getByLabel("Insert step").locator("visible=true").first().click({ force: true }); await sleep(600);
+      await p.getByLabel(/^Motion —/).first().click({ force: true }); await sleep(300);
+      await p.getByLabel("Add Arc", { exact: true }).first().click({ force: true }); await sleep(600);
+    },
+  },
+  {
+    name: "gcode — text",
+    route: "/program/gcode-editor",
+    open: async p => { await sleep(1500); await tap(p, "Text"); await sleep(1200); await tap(p, "Edit"); await sleep(900); },
+    audit: async (p, report) => {
+      const name = "gcode — text";
+      await p.locator(".cm-line").locator("visible=true").last().click({ force: true }); await sleep(600);
+      for (let i = 0; i < 40; i++) { await p.keyboard.press("Enter"); await p.keyboard.type(`G1 X${i} F600`); }
+      await sleep(800);
+      const r = await p.evaluate(() => {
+        const kb = window.__mockKeyboard || {};
+        // The focused editor (a read-only preview sits behind the full-screen one).
+        const ed = document.activeElement?.closest(".cm-editor") ?? document;
+        return { up: !!kb.visible, top: kb.visible ? kb.top : window.innerHeight, line: ed.querySelector(".cm-activeLine")?.getBoundingClientRect().bottom ?? null };
+      });
+      const pass = r.up && r.line != null && r.line <= r.top + 0.5;
+      const why = !r.up ? "mock keyboard did not appear" : `edited line bottom ${Math.round(r.line ?? -1)}px, keyboard top ${Math.round(r.top)}px`;
+      report.push({ scenario: name, field: "edited line", pass, why: pass ? "" : why });
+      if (!pass) {
+        const file = join(OUT, `${report.length}-gcode-text.png`);
+        await p.screenshot({ path: file }).catch(() => {});
+        report[report.length - 1].shot = file;
+      }
+    },
+  },
+  {
+    name: "gcode — step typed here",
+    route: "/program/builder",
+    open: async p => {
+      await tap(p, "Add Step"); await sleep(1200);
+      await p.getByPlaceholder(/search/i).locator("visible=true").first().fill("g-code"); await sleep(500);
+      await text(p, "G-code Program").locator("visible=true").first().click({ force: true }); await sleep(1200);
+      await tap(p, "Typed here"); await sleep(600);
     },
   },
   // Programs → Import .srs: the name field of the import sheet.
@@ -476,6 +601,7 @@ async function main() {
   for (const s of SCENARIOS) {
     if (filter && !s.name.toLowerCase().includes(filter)) continue;
     try {
+      await p.evaluate(() => localStorage.removeItem("program.editorView")).catch(() => {}); // scenarios start in Blocks
       await p.goto(BASE + s.route, { waitUntil: "load" }); await sleep(1800);
       await s.open(p);
       // A scenario with its own `audit` checks fields the generic input walk cannot (an editor).

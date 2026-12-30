@@ -44,7 +44,7 @@ export function SectionHeading({
 }
 
 /** The small outlined Teach button that goes on a section heading. */
-export function TeachButton({ onPress, label = "Teach" }: { onPress: () => void; label?: string }) {
+export function TeachButton({ onPress, label = "Teach", disabled }: { onPress: () => void; label?: string; disabled?: boolean }) {
   return (
     <Button
       label={label}
@@ -52,6 +52,7 @@ export function TeachButton({ onPress, label = "Teach" }: { onPress: () => void;
       variant="secondary"
       icon={<Crosshair size={14} color={buttonTextColor("secondary")} />}
       onPress={onPress}
+      disabled={disabled}
     />
   );
 }
