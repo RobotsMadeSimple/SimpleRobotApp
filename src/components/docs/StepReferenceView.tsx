@@ -1,5 +1,6 @@
 // One instruction's reference page: syntax, parameters, description, notes, errors, an example
-// (as text and as blocks) and related steps. Used by the manual-step route and the step
+// (as text or as blocks) and related steps. It follows the Blocks | Text choice: in Blocks the text
+// syntax and argument names are left out. Used by the manual-step route and the step
 // editor's help panel.
 
 import { BookOpen, ChevronRight, Radio } from "lucide-react-native";
@@ -10,6 +11,8 @@ import { Card, Chip, Divider, SectionHeader, StatusPill, accents, colors, radii,
 import { DocTarget, categoryLabel, chapterLabel, chapterMeta, findRefEntry, resolveHref, screenFor } from "@/src/docs/manual";
 import { parseMarkdown } from "@/src/docs/markdown";
 import type { RefEntry, RefParam } from "@/src/docs/types";
+import { EditorModeToggle } from "@/src/components/ui/builder/EditorToolbar";
+import { setEditorView, useEditorView } from "@/src/services/editorView";
 import { DocFigure } from "./DocFigure";
 import { MarkdownView } from "./MarkdownView";
 import { SrsCode } from "./SrsCode";
@@ -30,7 +33,7 @@ function typeText(p: RefParam): string {
   return [p.type, p.unit].filter(Boolean).join(" · ") || "—";
 }
 
-function ParamExtras({ p, all }: { p: RefParam; all: RefParam[] }) {
+function ParamExtras({ p, all, blocks, onLink }: { p: RefParam; all: RefParam[]; blocks: boolean; onLink: (h: string) => void }) {
   const when = shownWhen(p, all);
   const u = p.unit ? ` ${p.unit}` : "";
   const range = p.min != null && p.max != null ? `From ${p.min} to ${p.max}${u}.`
@@ -38,13 +41,27 @@ function ParamExtras({ p, all }: { p: RefParam; all: RefParam[] }) {
     : p.max != null ? `At most ${p.max}${u}.` : null;
   return (
     <>
-      {!!p.value && <Text style={styles.extra}>Text: <Text style={styles.extraMono}>{p.value}</Text>{p.expression ? " — or an expression" : ""}</Text>}
+      {!blocks && !p.forms && !!p.value && <Text style={styles.extra}>Text: <Text style={styles.extraMono}>{p.value}</Text>{p.expression ? " — or an expression" : ""}</Text>}
       {!!p.options?.length && (
         <Text style={styles.extra}>
           Options: {p.options.map((o, i) => (
-            <Text key={o.value}>{i > 0 ? ", " : ""}<Text style={styles.extraMono}>{o.value}</Text>{o.label && o.label !== o.value ? ` (${o.label})` : ""}</Text>
+            blocks ? <Text key={o.value}>{i > 0 ? ", " : ""}{o.label || o.value}</Text>
+              : <Text key={o.value}>{i > 0 ? ", " : ""}<Text style={styles.extraMono}>{o.value}</Text>{o.label && o.label !== o.value ? ` (${o.label})` : ""}</Text>
           ))}
         </Text>
+      )}
+      {!blocks && p.forms?.map(f => (
+        <View key={f.srs} style={styles.form}>
+          <SrsCode code={f.srs} inline notation />
+          <Text style={styles.extra}>{f.text}</Text>
+        </View>
+      ))}
+      {p.kind === "target" && (
+        <Pressable onPress={() => onLink("points#grids-and-stacks")} accessibilityRole="link" hitSlop={8}
+          style={({ pressed }) => [styles.formLink, pressed && { opacity: 0.7 }]}>
+          <Text style={styles.formLinkText}>How grids and stacks work</Text>
+          <ChevronRight size={14} color={colors.accent} />
+        </Pressable>
       )}
       {!!range && <Text style={styles.extra}>{range}</Text>}
       {!!when && <Text style={styles.extra}>{when}</Text>}
@@ -52,7 +69,7 @@ function ParamExtras({ p, all }: { p: RefParam; all: RefParam[] }) {
   );
 }
 
-function ParamsTable({ params, onLink }: { params: RefParam[]; onLink: (h: string) => void }) {
+function ParamsTable({ params, blocks, onLink }: { params: RefParam[]; blocks: boolean; onLink: (h: string) => void }) {
   const [w, setW] = useState(0);
   const grid = w >= 640;
   return (
@@ -73,7 +90,7 @@ function ParamsTable({ params, onLink }: { params: RefParam[]; onLink: (h: strin
               <View style={styles.pRow}>
                 <View style={styles.cName}>
                   <Text style={styles.pLabel}>{p.label}</Text>
-                  {!!p.inText && <Text style={styles.pInText}>{p.inText}</Text>}
+                  {!blocks && !!p.inText && <Text style={styles.pInText}>{p.inText}</Text>}
                 </View>
                 <Text style={[styles.cell, styles.cType]}>{typeText(p)}</Text>
                 <View style={styles.cDefault}>
@@ -82,14 +99,14 @@ function ParamsTable({ params, onLink }: { params: RefParam[]; onLink: (h: strin
                 </View>
                 <View style={styles.cDesc}>
                   {p.help ? <Md text={p.help} onLink={onLink} /> : null}
-                  <ParamExtras p={p} all={params} />
+                  <ParamExtras p={p} all={params} blocks={blocks} onLink={onLink} />
                 </View>
               </View>
             ) : (
               <View style={styles.pStack}>
                 <View style={styles.pStackHead}>
                   <Text style={styles.pLabel}>{p.label}</Text>
-                  {!!p.inText && <Text style={styles.pInText}>{p.inText}</Text>}
+                  {!blocks && !!p.inText && <Text style={styles.pInText}>{p.inText}</Text>}
                 </View>
                 <View style={styles.metaRow}>
                   <Text style={styles.metaType}>{typeText(p)}</Text>
@@ -98,7 +115,7 @@ function ParamsTable({ params, onLink }: { params: RefParam[]; onLink: (h: strin
                     : p.default != null ? <Text style={styles.metaDefault}>default <Text style={styles.extraMono}>{p.default}</Text></Text> : null}
                 </View>
                 {!!p.help && <Md text={p.help} onLink={onLink} />}
-                <ParamExtras p={p} all={params} />
+                <ParamExtras p={p} all={params} blocks={blocks} onLink={onLink} />
               </View>
             )}
           </View>
@@ -122,6 +139,8 @@ export function StepReferenceView({ entry, live, onNavigate, liveCategories, com
     const t = resolveHref(href);
     if (t) onNavigate(t);
   };
+  const view = useEditorView();
+  const blocks = view === "blocks";
   const syntax = entry.syntax.join("\n");
   const concept = entry.chapter ? chapterMeta(entry.chapter) : undefined;
   const shot = entry.exampleScreen && screenFor(entry.exampleScreen) ? entry.exampleScreen : undefined;
@@ -132,13 +151,15 @@ export function StepReferenceView({ entry, live, onNavigate, liveCategories, com
       <View style={styles.head}>
         {showTitle && (
           <View style={styles.headTop}>
-            <Text style={[styles.keyword, compact && { fontSize: 20 }]} selectable>{entry.keyword}</Text>
-            <Text style={styles.block}>{entry.name}</Text>
+            {blocks
+              ? <Text style={[styles.name, compact && { fontSize: 20 }]} selectable>{entry.name}</Text>
+              : <Text style={[styles.keyword, compact && { fontSize: 20 }]} selectable>{entry.keyword}</Text>}
+            {!blocks && <Text style={styles.block}>{entry.name}</Text>}
           </View>
         )}
-        {(entry.aliases.length > 0 || entry.background === false) && (
+        {((!blocks && entry.aliases.length > 0) || entry.background === false) && (
           <Text style={styles.block}>
-            {[entry.aliases.length ? `Also written ${entry.aliases.join(", ")}` : "", entry.background === false ? "Skipped in background programs" : ""]
+            {[!blocks && entry.aliases.length ? `Also written ${entry.aliases.join(", ")}` : "", entry.background === false ? "Skipped in background programs" : ""]
               .filter(Boolean).join("  ·  ")}
           </Text>
         )}
@@ -148,11 +169,12 @@ export function StepReferenceView({ entry, live, onNavigate, liveCategories, com
             ? <StatusPill label="Matches the connected robot" tone="success" icon={<Radio size={11} color={colors.success} />} />
             : <StatusPill label="Bundled reference" tone="neutral" icon={<BookOpen size={11} color={colors.textMuted} />} />}
         </View>
+        <EditorModeToggle value={view} onChange={setEditorView} />
       </View>
 
       {!!entry.description && <Md text={entry.description} onLink={onLink} />}
 
-      {!!syntax && (
+      {!blocks && !!syntax && (
         <View style={styles.section}>
           <SectionHeader title="Syntax" />
           <SrsCode code={syntax} inline notation />
@@ -162,7 +184,7 @@ export function StepReferenceView({ entry, live, onNavigate, liveCategories, com
       {entry.params.length > 0 && (
         <View style={styles.section}>
           <SectionHeader title="Parameters" />
-          <ParamsTable params={entry.params} onLink={onLink} />
+          <ParamsTable params={entry.params} blocks={blocks} onLink={onLink} />
         </View>
       )}
 
@@ -199,8 +221,8 @@ export function StepReferenceView({ entry, live, onNavigate, liveCategories, com
       {!!entry.example && (
         <View style={styles.section}>
           <SectionHeader title="Example" />
-          <SrsCode code={entry.example} />
-          {shot && <DocFigure src={shot} alt={`${entry.keyword} example as blocks`} title="The example in the Blocks editor" maxWidth={560} />}
+          {!(blocks && shot) && <SrsCode code={entry.example} />}
+          {blocks && shot && <DocFigure src={shot} alt={`${entry.keyword} example as blocks`} title="The example in the Blocks editor" maxWidth={560} />}
         </View>
       )}
 
@@ -212,7 +234,7 @@ export function StepReferenceView({ entry, live, onNavigate, liveCategories, com
               {entry.seeAlso.map(s => {
                 const target = findRefEntry(s);
                 return (
-                  <Chip key={s} label={target?.keyword ?? s} selected={false}
+                  <Chip key={s} label={(blocks ? target?.name : target?.keyword) ?? s} selected={false}
                     tint={[accents.purple, accents.purpleSoft]}
                     onPress={() => onNavigate({ kind: "step", key: target?.type ?? s })} />
                 );
@@ -241,6 +263,7 @@ const styles = StyleSheet.create({
   head: { gap: spacing.xs },
   headTop: { flexDirection: "row", alignItems: "baseline", gap: spacing.sm, flexWrap: "wrap" },
   keyword: { ...type.mono, fontSize: 24, fontWeight: "700", color: colors.text },
+  name: { fontSize: 24, fontWeight: "700", color: colors.text },
   block: { fontSize: 14, color: colors.textMuted },
   sourceRow: { flexDirection: "row", flexWrap: "wrap", gap: spacing.sm, marginTop: spacing.xs },
   section: { gap: spacing.sm },
@@ -266,6 +289,9 @@ const styles = StyleSheet.create({
   metaDefault: { fontSize: 12, color: colors.textMuted },
   extra: { fontSize: 12.5, lineHeight: 18, color: colors.textMuted },
   extraMono: { ...type.mono, fontSize: 12 },
+  form: { gap: 2, marginTop: spacing.xs },
+  formLink: { flexDirection: "row", alignItems: "center", alignSelf: "flex-start", gap: 2, paddingVertical: spacing.xs },
+  formLinkText: { fontSize: 13, fontWeight: "600", color: colors.accent },
   errRow: { paddingHorizontal: spacing.md, paddingVertical: spacing.sm + 2, gap: spacing.xs },
   errHead: { flexDirection: "row", alignItems: "center", gap: spacing.sm, flexWrap: "wrap" },
   errCode: { ...type.mono, fontWeight: "700", color: colors.danger },

@@ -3,52 +3,21 @@ import { NotConnectedOverlay } from "@/src/components/ui/NotConnectedOverlay";
 import { DeleteIconButton } from "@/src/components/ui/DeleteIconButton";
 import { Button, colors, EmptyState, InfoTip, ListRow, PageHeader, SectionHeader, spacing } from "@/src/components/ui/kit";
 import { Grid } from "@/src/models/robotModels";
-import { useGrids, usePoints } from "@/src/providers/RobotProvider";
+import { useGrids } from "@/src/providers/RobotProvider";
 import { robotClient } from "@/src/services/RobotConnectService";
 import { usePushOnce } from "@/src/hooks/usePushOnce";
 import { Grid3x3, Plus } from "lucide-react-native";
 import { FlatList, StyleSheet, View } from "react-native";
 import { appAlert } from "@/src/components/ui/AppAlert";
-import { pointIdsByName, Space3DToggle, SpaceList3DLayout, gridSet, useRememberedFlag } from "@/src/components/space/space3d";
-import type { Cell3DSet, Cell3DTarget } from "@/src/components/ui/cell3d/bridge";
-import { useCallback, useMemo, useState } from "react";
-import { ArrayCellSheet } from "@/src/components/space/ArrayCellSheet";
-import { usePointPick } from "@/src/components/space/PointActionSheet";
 
 export default function GridsPage() {
   const pushOnce = usePushOnce();
   const grids = useGrids();
-  const points = usePoints();
   const wideContent = useWideContent();
   // Desktop-tier only: two columns of grid cards, one on tablets/phones.
-  const desktop = usePaneLayout() === "desktop";
+  const twoCol = usePaneLayout() === "desktop";
 
-  // Optional live 3D (hidden by default, remembered on this device): each grid's positions as the
-  // controller steps them, with the base points they step from. The grid last opened from the
-  // list stays highlighted (by stable id); tapping one of its cells in 3D opens the cell's move sheet.
-  const [show3d, setShow3d] = useRememberedFlag("space.grids.view3d", false);
-  const [lastOpened, setLastOpened] = useState<string | null>(null);
-  const sets = useMemo(
-    () => grids.map(x => gridSet(x, points)).filter((x): x is Cell3DSet => !!x),
-    [grids, points],
-  );
-  const view3dOptions = useMemo(
-    () => ({ points: true, pointIds: pointIdsByName(grids.map(x => x.basePointName), points), locals: false, sets: true, toggles: ["sets", "points"] as ("sets" | "points")[], fit: "items" as const }),
-    [grids, points],
-  );
-  const highlightId = lastOpened && grids.some(x => x.id === lastOpened) ? lastOpened : null;
-  // A tapped grid cell opens its move sheet (that cell highlighted while open); "Edit grid" there opens the editor.
-  const pick = usePointPick();
-  const listHighlight = useMemo<Cell3DTarget | null>(() => (highlightId ? { kind: "grid", id: highlightId } : null), [highlightId]);
-  const highlight = pick.highlight ?? listHighlight;
-  const openGrid = useCallback((id: string) => {
-    setLastOpened(id);
-    pushOnce(`/space/grid-edit?id=${encodeURIComponent(id)}`);
-  }, [pushOnce]);
-  const pickCell = pick.onPick;
-  const onPick = useCallback((t: Cell3DTarget | null) => pickCell(t?.kind === "grid" ? t : null), [pickCell]);
-  // The list pane is half the page beside the 3D view: one column then.
-  const twoCol = desktop && !show3d;
+  const openGrid = (id: string) => pushOnce(`/space/grid-edit?id=${encodeURIComponent(id)}`);
 
   // New Grid goes straight to the grid editor; teaching by jogging is offered there (the Teach button).
   function newGrid() {
@@ -88,16 +57,15 @@ export default function GridsPage() {
       onPress={() => openGrid(item.id)}
       chevron
       right={<DeleteIconButton size={15} style={gs.deleteBtn} onPress={() => handleDelete(item)} />}
-      style={[twoCol && gs.gridCard, show3d && item.id === highlightId && gs.highlighted]}
+      style={[twoCol && gs.gridCard]}
     />
   );
 
   return (
     <View style={gs.page}>
       <NotConnectedOverlay />
-      <PageHeader title="Grids" subtitle="2D position arrays for pick-and-place and pallet operations" right={<Space3DToggle on={show3d} onChange={setShow3d} />} />
+      <PageHeader title="Grids" subtitle="2D position arrays for pick-and-place and pallet operations" />
 
-      <SpaceList3DLayout show={show3d} persistKey="space-grids" options={view3dOptions} sets={sets} highlight={highlight} onPick={onPick}>
       <FlatList
         key={twoCol ? "2col" : "1col"}
         data={grids}
@@ -130,8 +98,6 @@ export default function GridsPage() {
           />
         }
       />
-      </SpaceList3DLayout>
-      <ArrayCellSheet cell={pick.cell} onClose={pick.close} onEdit={c => { pick.close(); openGrid(c.id); }} />
     </View>
   );
 }
@@ -148,7 +114,6 @@ const gs = StyleSheet.create({
   gridCard: { flex: 1 },
 
   deleteBtn: { padding: spacing.xs },
-  highlighted: { borderColor: colors.warning, backgroundColor: colors.warningSoft },
 
   addCard: { marginTop: 2 },
 });

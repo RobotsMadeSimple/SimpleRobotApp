@@ -91,6 +91,8 @@ export const goldenProgramStep = {
   saveImagePath: "captures/img_$time_ms.jpg",
   saveImageCameraId: "cam-1",
   recordVariableName: "forceData",
+  recordValueExpr: "$grams * 2",
+  recordIntervalMs: 250,
   exportFormat: "csv",
   exportPath: "exports/run_$time_ms.csv",
   exportColumns: [{ key: "t", expr: "$t" }, { key: "data", expr: "", listVar: "forceData" }],
@@ -171,6 +173,10 @@ export const goldenProgramStep = {
     contourStarts: { "0": { x: 5, y: 5 } },
     expressions: { activeSpeed: "$feed * 2" },
   },
+  gcodeFile: "part.nc",
+  gcodeText: "G21 G90\nG1 X10 F600",
+  gcodeZero: "current",
+  gcodeAxis: "aux",
   pluginId: "scale",
   pluginStepId: "weigh",
   pluginParams: { samples: "$n * 2", unit: "g", label: "Bin {$i}", stable: "true", target: "P1", weights: "history" },
@@ -259,6 +265,7 @@ export const STEP_TYPES_ALL = [
   "ConveyorTrack", "ConveyorEndTracking", "ConveyorAddPart", "ConveyorClearQueue",
   "SiloAction",
   "SerialCommand",
+  "GcodeProgram",
 ] as const satisfies readonly StepType[];
 
 type ListedStepType = (typeof STEP_TYPES_ALL)[number];
@@ -280,6 +287,7 @@ export const goldenBuiltProgram = {
       valueExpression: "$robot.z",
       items: [{ value: 1 }],
       elementType: "Number",
+      isPoint: false,
       description: "Golden variable",
       isBoolean: false,
       isGlobal: false,

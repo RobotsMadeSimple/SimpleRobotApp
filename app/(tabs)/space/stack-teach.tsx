@@ -8,7 +8,6 @@ import JogPad from "@/src/components/ui/JogPad";
 import {
   Button, buttonTextColor, Card, Chip, ChipGroup, colors, FormRow, Input, PageHeader, PositionReadout, RadioRow, } from "@/src/components/ui/kit";
 import { NotConnectedOverlay } from "@/src/components/ui/NotConnectedOverlay";
-import { usePaneLayout } from "@/src/components/ui/responsive";
 import { cs } from "@/src/components/ui/calibration/calibrationStyles";
 import { Notice } from "@/src/components/ui/calibration/Notice";
 import { Attention, Requirement, StepFooter } from "@/src/components/ui/calibration/StepRequirements";
@@ -331,7 +330,6 @@ function TeachItemStep({
   index: number; title: string; pose?: Pose;
   onTeach: () => void; onBack: () => void; onNext: () => void; nextLabel: string;
 }) {
-  const isWide = usePaneLayout() === "desktop";
   const status = useRobotStatus();
   const jogSpeeds = useJogSpeeds();
   const [speed, setSpeed] = useState("1mm");
@@ -344,8 +342,8 @@ function TeachItemStep({
 
   return (
     <View style={cs.step}>
-      <View style={[cs.panes, isWide && cs.panesWide]}>
-        <View style={[cs.pane, isWide && cs.paneWide]}>
+      <View style={cs.panes}>
+        <View style={cs.pane}>
           <Card style={cs.cardGap}>
             <Text style={cs.label}>Item {index + 1} of 2</Text>
             <Text style={cs.strong}>{title}</Text>
@@ -366,7 +364,7 @@ function TeachItemStep({
             )}
           </Card>
         </View>
-        <View style={[cs.pane, isWide && cs.paneWide]}>
+        <View style={cs.pane}>
           <Card style={cs.cardGap}>
             <View style={cs.rowBetween}>
               <Text style={cs.label}>Tool</Text>

@@ -23,12 +23,14 @@ import {
   DirectionalLight,
   EdgesGeometry,
   Euler,
+  ExtrudeGeometry,
   Float32BufferAttribute,
   Group,
   HemisphereLight,
   Line,
   LineBasicMaterial,
   LineDashedMaterial,
+  LessEqualDepth,
   LineSegments,
   Material,
   Matrix4,
@@ -37,10 +39,12 @@ import {
   MeshStandardMaterial,
   MOUSE,
   Object3D,
+  Path,
   PerspectiveCamera,
   Quaternion,
   Raycaster,
   Scene,
+  Shape,
   SphereGeometry,
   SRGBColorSpace,
   Vector2,
@@ -49,6 +53,9 @@ import {
 } from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import { TransformControls } from "three/examples/jsm/controls/TransformControls.js";
+import { LineMaterial } from "three/examples/jsm/lines/LineMaterial.js";
+import { LineSegments2 } from "three/examples/jsm/lines/LineSegments2.js";
+import { LineSegmentsGeometry } from "three/examples/jsm/lines/LineSegmentsGeometry.js";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 
 import type {
@@ -58,6 +65,7 @@ import type {
   Cell3DMountOptions,
   Cell3DObjectSel,
   Cell3DOptions,
+  Cell3DPath,
   Cell3DPiece,
   Cell3DPreview,
   Cell3DSet,
@@ -111,7 +119,7 @@ const PALETTES: Record<Cell3DTheme, Palette> = {
   },
 };
 
-const TOGGLE_LABELS: Record<Cell3DToggle, string> = { points: "Points", locals: "Locals", sets: "Arrays", trail: "Trail", ground: "Ground" };
+const TOGGLE_LABELS: Record<Cell3DToggle, string> = { points: "Points", locals: "Locals", sets: "Arrays", trail: "Trail", ground: "Ground", robot: "Robot", workcell: "Workcell" };
 const DEFAULT_TOGGLES: Cell3DToggle[] = ["points", "locals", "trail"];
 const MAX_SET_POSITIONS = 2500;
 
@@ -148,6 +156,9 @@ const CSS = `
 .c3d-bl{left:10px;bottom:10px;right:96px;}
 .c3d-br{right:10px;bottom:14px;}
 .c3d-title{font-size:12px;font-weight:600;color:var(--c3d-text);background:var(--c3d-chip);border:1px solid var(--c3d-border);border-radius:999px;padding:4px 10px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100%;box-sizing:border-box;}
+.c3d-title.pick{cursor:pointer;height:32px;line-height:30px;padding:0 12px;}
+.c3d-title.pick::after{content:"";display:inline-block;width:5px;height:5px;margin:0 2px 3px 8px;border:solid var(--c3d-text2);border-width:0 1.5px 1.5px 0;transform:rotate(45deg);}
+.c3d-compact .c3d-title.pick{height:28px;line-height:26px;}
 .c3d-note{font-size:11px;color:var(--c3d-text2);padding:0 4px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100%;text-shadow:0 0 6px var(--c3d-bg);}
 .c3d-seg{display:inline-flex;background:var(--c3d-chip);border:1px solid var(--c3d-border);border-radius:10px;padding:2px;gap:2px;overflow-x:auto;max-width:100%;scrollbar-width:none;}
 .c3d-seg::-webkit-scrollbar{display:none;}
@@ -157,7 +168,7 @@ const CSS = `
 .c3d-btn:hover{color:var(--c3d-text);}
 .c3d-btn.on{background:var(--c3d-accent-soft);color:var(--c3d-accent);}
 .c3d-tog{appearance:none;font-family:inherit;font-weight:600;font-size:12px;height:32px;padding:0 12px;border-radius:999px;cursor:pointer;background:var(--c3d-chip);color:var(--c3d-text2);border:1px solid var(--c3d-border);white-space:nowrap;}
-.c3d-tog.on{color:var(--c3d-accent);border-color:transparent;background:var(--c3d-accent-soft);box-shadow:inset 0 0 0 1px var(--c3d-accent);}
+.c3d-tog.on{color:var(--c3d-accent);border-color:transparent;background:linear-gradient(var(--c3d-accent-soft),var(--c3d-accent-soft)),var(--c3d-surface);box-shadow:inset 0 0 0 1px var(--c3d-accent);}
 .c3d-scale{font-size:11px;color:var(--c3d-muted);font-variant-numeric:tabular-nums;text-shadow:0 0 6px var(--c3d-bg);}
 .c3d-msg{position:absolute;inset:0;display:none;align-items:center;justify-content:center;text-align:center;padding:24px;color:var(--c3d-text2);font-size:13px;line-height:18px;z-index:1;pointer-events:none;}
 .c3d-labels{position:absolute;inset:0;pointer-events:none;overflow:hidden;z-index:1;}
@@ -202,7 +213,7 @@ type LoadedMesh = { scene: Group; hasMaterials: boolean };
 // `obj` is either a Group we built (standalone meshes/shapes) or a node found inside the parent
 // model's GLB (node-addressed). For a node, `rest` is its authored local matrix and the drive is
 // applied as `delta · rest` so the motion rides on top of where the GLB placed it.
-type MovingState = { def: CellMoving; obj: Object3D; rest?: Matrix4; p: number; target: number };
+type MovingState = { def: CellMoving; obj: Object3D; rest?: Matrix4; p: number; target: number; /** When a part that follows an axis gets to its target (performance.now). */ until?: number };
 
 export function createCellViewer(host: HTMLElement, init: Cell3DMountOptions = {}): Cell3DController {
   if (!document.getElementById(STYLE_ID)) {
@@ -215,7 +226,7 @@ export function createCellViewer(host: HTMLElement, init: Cell3DMountOptions = {
   const emit = init.onEvent ?? (() => {});
 
   let theme: Cell3DTheme = init.theme ?? "light";
-  let options: Required<Cell3DOptions> = { trail: false, points: false, pointIds: null, pointLabels: false, locals: false, sets: false, controls: "full", toggles: DEFAULT_TOGGLES, fit: "robot", ortho: true, ground: true, ...stripUndef(init.options) };
+  let options: Required<Cell3DOptions> = { trail: false, points: false, pointIds: null, pointLabels: false, locals: false, sets: false, controls: "full", toggles: DEFAULT_TOGGLES, fit: "robot", ortho: true, ground: true, robot: true, workcell: true, cellPicker: false, ...stripUndef(init.options) };
   let view: Cell3DViewName = init.view ?? "iso";
   let destroyed = false;
 
@@ -333,6 +344,7 @@ export function createCellViewer(host: HTMLElement, init: Cell3DMountOptions = {
   const msgEl = el("div", "c3d-msg", root);
   const tl = el("div", "c3d-ov c3d-tl", root);
   const titleEl = el("div", "c3d-title", tl);
+  titleEl.addEventListener("click", () => { if (options.cellPicker) emit({ type: "pickCell" }); });
   const noteEl = el("div", "c3d-note", tl);
   const tr = el("div", "c3d-ov c3d-tr", root);
   const bl = el("div", "c3d-ov c3d-bl", root);
@@ -374,7 +386,7 @@ export function createCellViewer(host: HTMLElement, init: Cell3DMountOptions = {
     });
   }
   const togBtns: Partial<Record<Cell3DToggle, HTMLButtonElement>> = {};
-  for (const k of ["points", "locals", "sets", "trail", "ground"] as const) {
+  for (const k of ["points", "locals", "sets", "trail", "ground", "robot", "workcell"] as const) {
     const b = el("button", "c3d-tog", tr);
     b.type = "button";
     b.textContent = TOGGLE_LABELS[k];
@@ -382,6 +394,8 @@ export function createCellViewer(host: HTMLElement, init: Cell3DMountOptions = {
       options = { ...options, [k]: !options[k] };
       if (k === "trail" && !options.trail) clearTrail();
       syncGround();
+      syncShown();
+      if (k === "robot" && options.fit === "path" && !userMoved && view !== "follow") fitView(view);
       syncOverlayControls();
       rebuildMarkers();
       notifyOptions();
@@ -401,9 +415,9 @@ export function createCellViewer(host: HTMLElement, init: Cell3DMountOptions = {
     projBtns.ortho.classList.toggle("on", !!options.ortho);
     const shown = Array.isArray(options.toggles) ? options.toggles : DEFAULT_TOGGLES;
     togBtns.points!.textContent = pointsChipLabel();
-    for (const k of ["trail", "points", "locals", "sets", "ground"] as const) {
+    for (const k of ["trail", "points", "locals", "sets", "ground", "robot", "workcell"] as const) {
       togBtns[k]!.classList.toggle("on", !!options[k]);
-      togBtns[k]!.style.display = shown.includes(k) ? "" : "none";
+      togBtns[k]!.style.display = shown.includes(k) && (k !== "workcell" || hasWorkcell()) ? "" : "none";
     }
     for (const k of shown) if (togBtns[k]) tr.appendChild(togBtns[k]!); // in the caller's order
   }
@@ -526,12 +540,31 @@ export function createCellViewer(host: HTMLElement, init: Cell3DMountOptions = {
     scaleEl.style.display = on ? "" : "none";
   }
 
+  const hasWorkcell = () => !!(cell?.fixtures?.length || cell?.parts?.length || conveyors.length);
+  /** Show / hide the robot and what stands around it. */
+  function syncShown() {
+    robotRoot.visible = options.robot !== false;
+    fixtures.visible = pieces.visible = conveyorRoot.visible = options.workcell !== false;
+    applyGhost();
+  }
+
   function hexRgb(h: string): [number, number, number] {
     const c = new Color(h);
     return [c.r, c.g, c.b];
   }
 
   // ── geometry ───────────────────────────────────────────────────────────────
+  /** A tube along Z, centred: an outline with a hole in it. */
+  function hollow(outer: (p: Path) => unknown, inner: (p: Path) => unknown, height: number): BufferGeometry {
+    const shape = new Shape(), hole = new Path();
+    outer(shape);
+    inner(hole);
+    shape.holes.push(hole);
+    const g = new ExtrudeGeometry(shape, { depth: height, bevelEnabled: false, curveSegments: 40 });
+    g.translate(0, 0, -height / 2);
+    return g;
+  }
+
   function shapeMesh(s: CellShape, color: Color, deltas: ReturnType<typeof adjustDeltas>, withGhost: boolean): { mesh: Object3D; ghost: Object3D | null } | null {
     let geo: BufferGeometry;
     const pos = new Vector3();
@@ -539,7 +572,10 @@ export function createCellViewer(host: HTMLElement, init: Cell3DMountOptions = {
       const { min, max } = adjustBox(s.min, s.max, s.adjust, deltas);
       const dx = Math.abs(max[0] - min[0]), dy = Math.abs(max[1] - min[1]), dz = Math.abs(max[2] - min[2]);
       if (!(dx > 0 && dy > 0 && dz > 0)) return null;
-      geo = new BoxGeometry(dx, dy, dz);
+      if (s.wall && s.wall * 2 < Math.min(dx, dy)) {
+        const rect = (p: Path, w: number, h: number) => p.moveTo(-w / 2, -h / 2).lineTo(w / 2, -h / 2).lineTo(w / 2, h / 2).lineTo(-w / 2, h / 2).closePath();
+        geo = hollow(p => rect(p, dx, dy), p => rect(p, dx - 2 * s.wall!, dy - 2 * s.wall!), dz);
+      } else geo = new BoxGeometry(dx, dy, dz);
       pos.set((min[0] + max[0]) / 2, (min[1] + max[1]) / 2, (min[2] + max[2]) / 2);
     } else if (s.type === "cylinder") {
       // A cylinder's extent along each axis as a box, so adjust tags move it the same way.
@@ -547,11 +583,24 @@ export function createCellViewer(host: HTMLElement, init: Cell3DMountOptions = {
       const { min, max } = adjustBox([s.center[0] - r, s.center[1] - r, s.z[0]], [s.center[0] + r, s.center[1] + r, s.z[1]], s.adjust, deltas);
       const h = Math.abs(max[2] - min[2]);
       if (!(r > 0 && h > 0)) return null;
-      geo = new CylinderGeometry(r, r, h, 40, 1);
-      geo.rotateX(Math.PI / 2); // three's cylinders run along Y; ours along Z
+      if (s.wall && s.wall < r) {
+        geo = hollow(p => p.absarc(0, 0, r, 0, Math.PI * 2), p => p.absarc(0, 0, r - s.wall!, 0, Math.PI * 2), h);
+      } else {
+        geo = new CylinderGeometry(s.radius2 ?? r, r, h, 40, 1);
+        geo.rotateX(Math.PI / 2); // three's cylinders run along Y; ours along Z
+      }
       pos.set((min[0] + max[0]) / 2, (min[1] + max[1]) / 2, (min[2] + max[2]) / 2);
+    } else if (s.type === "sphere") {
+      if (!(s.radius > 0)) return null;
+      geo = new SphereGeometry(s.radius, 28, 18);
+      pos.set(s.center[0], s.center[1], s.center[2]);
     } else {
       return null;
+    }
+    if (s.transform) {
+      geo.translate(pos.x, pos.y, pos.z);
+      geo.applyMatrix4(toM4(transformMatrix(s.transform)));
+      pos.set(0, 0, 0);
     }
     const mesh = new Mesh(geo, material(s.color ? rgb(s.color) : color));
     mesh.position.copy(pos);
@@ -665,8 +714,14 @@ export function createCellViewer(host: HTMLElement, init: Cell3DMountOptions = {
       ...(cell?.fixtures ?? []).map(f => ({ kind: "fixture" as const, f })),
       ...(cell?.parts ?? []).map(f => ({ kind: "part" as const, f })),
     ];
+    // What sits on a rotary table is built into its top, so it turns with it (after the tables themselves).
+    const tops = new Map<string, Group>();
+    const known = new Set(items.map(i => i.f.id));
+    items.sort((a, b) => Number(!!a.f.on) - Number(!!b.f.on));
     for (const { kind, f } of items) {
       if (f.enabled === false) continue; // hidden by the scene editor
+      const top = f.on ? tops.get(f.on) : undefined;
+      if (f.on && !top && known.has(f.on)) continue; // on a table that is hidden
       const g = new Group();
       // Tag the group so a pointer raycast can report which prop / part was hit (hover + select).
       g.userData.cell = { kind, id: f.id };
@@ -674,9 +729,18 @@ export function createCellViewer(host: HTMLElement, init: Cell3DMountOptions = {
       const movingDefs = f.moving ?? [];
       for (const s of f.shapes ?? []) { const m = shapeMesh(s, col, deltas, false); if (m) g.add(m.mesh); }
       for (const ref of f.meshes ?? []) addMesh(ref, g, col, deltas, null, (obj, meshPath) => resolveMovingNodes(obj, movingDefs, fixMoving, meshPath));
-      for (const mv of movingDefs) if (!mv.node) addStandaloneMoving(mv, g, fixMoving, deltas, col);
+      for (const mv of movingDefs) {
+        if (mv.node) continue;
+        const st = addStandaloneMoving(mv, g, fixMoving, deltas, col);
+        if (mv.mount && !tops.has(f.id)) {
+          const mount = new Group();
+          mount.position.set(num(mv.mount[0]), num(mv.mount[1]), num(mv.mount[2]));
+          st.obj.add(mount);
+          tops.set(f.id, mount);
+        }
+      }
       if (f.transform) { g.matrixAutoUpdate = false; toM4(transformMatrix(f.transform), g.matrix); g.matrixWorldNeedsUpdate = true; }
-      fixtures.add(g);
+      (top ?? fixtures).add(g);
       selectGroups.push(g);
     }
     refreshSelectionOutline();
@@ -971,6 +1035,10 @@ export function createCellViewer(host: HTMLElement, init: Cell3DMountOptions = {
   function drivenTarget(mv: CellMoving): number {
     const d = mv.drive;
     if (!d?.field) return 0;
+    if (d.scale != null) {
+      const v = Number(statusVal(d.field));
+      return isFinite(v) ? v * d.scale : 0;
+    }
     if (d.min != null && d.max != null && d.max !== d.min) {
       const v = Number(statusVal(d.field));
       return isFinite(v) ? Math.max(0, Math.min(1, (v - d.min) / (d.max - d.min))) : 0;
@@ -990,7 +1058,7 @@ export function createCellViewer(host: HTMLElement, init: Cell3DMountOptions = {
   }
 
   /** A standalone moving part (its own meshes/shapes), built into `parent` and registered in `list`. */
-  function addStandaloneMoving(mv: CellMoving, parent: Group, list: MovingState[], deltas: ReturnType<typeof adjustDeltas>, col: Color) {
+  function addStandaloneMoving(mv: CellMoving, parent: Group, list: MovingState[], deltas: ReturnType<typeof adjustDeltas>, col: Color): MovingState {
     const obj = new Group();
     obj.matrixAutoUpdate = false;
     for (const s of mv.shapes ?? []) { const m = shapeMesh(s, col, deltas, false); if (m) obj.add(m.mesh); }
@@ -1001,6 +1069,7 @@ export function createCellViewer(host: HTMLElement, init: Cell3DMountOptions = {
     setMovingMatrix(st);
     applyVisible(st);
     list.push(st);
+    return st;
   }
 
   /** Bind node-addressed moving parts (`mv.node`) to nodes inside a just-loaded GLB (`meshPath`). */
@@ -1028,6 +1097,14 @@ export function createCellViewer(host: HTMLElement, init: Cell3DMountOptions = {
     for (const st of list) {
       if (st.p === st.target) continue;
       const mv = st.def;
+      if (mv.drive?.scale != null) {
+        // Follows its axis: from one status to the next over the time between them, like the robot.
+        const left = (st.until ?? 0) - performance.now();
+        st.p = left <= 0 ? st.target : st.p + (st.target - st.p) * Math.min(1, (dt * 1000) / left);
+        setMovingMatrix(st);
+        if (st.p !== st.target) again = true;
+        continue;
+      }
       const travel = mv.slide ? Math.abs(mv.slide.travel) : mv.rotate ? Math.abs(mv.rotate.degrees) : 1;
       const rate = mv.speed && travel > 0 ? mv.speed / travel : Infinity; // fraction per second
       const step = rate === Infinity ? 1 : rate * (dt || 0.016);
@@ -1044,11 +1121,11 @@ export function createCellViewer(host: HTMLElement, init: Cell3DMountOptions = {
     if (mv.slide) {
       const d = mv.slide.direction;
       const n = Math.hypot(d[0], d[1], d[2]) || 1;
-      const k = (mv.slide.travel * st.p) / n;
+      const k = ((mv.drive?.scale != null ? 1 : mv.slide.travel) * st.p) / n;
       m = translation([d[0] * k, d[1] * k, d[2] * k]);
     } else if (mv.rotate) {
       const o = mv.rotate.origin ?? [0, 0, 0];
-      m = mul(mul(translation(o), rotation(mv.rotate.axis, mv.rotate.degrees * st.p)), translation([-o[0], -o[1], -o[2]]));
+      m = mul(mul(translation(o), rotation(mv.rotate.axis, (mv.drive?.scale != null ? 1 : mv.rotate.degrees) * st.p)), translation([-o[0], -o[1], -o[2]]));
     } else if (!st.rest) {
       return; // nothing to move and no rest pose to restore
     }
@@ -1513,13 +1590,16 @@ export function createCellViewer(host: HTMLElement, init: Cell3DMountOptions = {
     if (fl && tcpLocal) {
       const tcp = mul(fl, tcpLocal);
       toM4(tcp, tcpTriad.matrix);
+      // Close up on a small path, the arrows would hide it.
+      if (options.fit === "path" && options.robot === false && !pathBox.isEmpty())
+        tcpTriad.matrix.multiply(new Matrix4().makeScale(pathTcp, pathTcp, pathTcp));
       tcpTriad.matrixWorldNeedsUpdate = true;
       tcpWorld.set(tcp[3], tcp[7], tcp[11]);
       const fm = mul(tcp, invertRigid(toolOffsetMatrix(appTool)));
       toM4(fm, flangeTriad.matrix);
       flangeTriad.matrixWorldNeedsUpdate = true;
       const off = Math.hypot(fm[3] - tcp[3], fm[7] - tcp[7], fm[11] - tcp[11]);
-      flangeTriad.visible = tcpLink.visible = off > 1;
+      flangeTriad.visible = tcpLink.visible = off > 1 && options.robot !== false;
       const lp = tcpLink.geometry.attributes.position as BufferAttribute;
       lp.setXYZ(0, fm[3], fm[7], fm[11]);
       lp.setXYZ(1, tcp[3], tcp[7], tcp[11]);
@@ -1533,7 +1613,7 @@ export function createCellViewer(host: HTMLElement, init: Cell3DMountOptions = {
 
   function applyGhost() {
     if (!robot) return;
-    const show = !!ghostQ && Object.keys(ghostQ).some(k => Math.abs((ghostQ![k] ?? 0) - (qTo[k] ?? 0)) > 0.05);
+    const show = playT === null && options.robot !== false && !!ghostQ && Object.keys(ghostQ).some(k => Math.abs((ghostQ![k] ?? 0) - (qTo[k] ?? 0)) > 0.05);
     ghostRoot.visible = show;
     if (!show) return;
     const ps = poses(robot, ghostQ!);
@@ -1547,7 +1627,7 @@ export function createCellViewer(host: HTMLElement, init: Cell3DMountOptions = {
   function onStatus(s: Record<string, any>) {
     status = s || {};
     const now = performance.now();
-    if (robot) {
+    if (robot && playT === null) {
       const raw = jointValues(robot, status);
       const next: JointValues = {};
       for (const j of robot.joints) next[j.name] = raw[j.name] ?? qTo[j.name] ?? 0;
@@ -1573,7 +1653,182 @@ export function createCellViewer(host: HTMLElement, init: Cell3DMountOptions = {
     lastStatusAt = now;
     updateTool();
     for (const st of moving) { st.target = drivenTarget(st.def); applyVisible(st); }
-    for (const st of fixMoving) { st.target = drivenTarget(st.def); applyVisible(st); }
+    for (const st of fixMoving) {
+      applyVisible(st);
+      if (playT !== null && playsBack(st)) continue; // the playback turns it
+      const target = drivenTarget(st.def);
+      if (target === st.target) continue;
+      st.target = target;
+      // More than half a turn between two statuses is the axis being zeroed, not turned.
+      if (st.def.drive?.scale != null && st.def.rotate && Math.abs(target - st.p) > 180) st.p += Math.round((target - st.p) / 360) * 360;
+      st.until = now + animDur;
+    }
+    request();
+  }
+
+  // ── the tool path and its playback ─────────────────────────────────────────
+  const pathRoot = new Group();
+  overlays.add(pathRoot);
+  const pathBox = new Box3();
+  /** Size of the tool's arrows beside the path, when the robot is hidden. */
+  let pathTcp = 1;
+  let path: { rows: number; col: Record<string, number>; data: number[]; w: number } | null = null;
+  /** The part of the path already played, and the sample each of its segments ends at. */
+  let pathDone: { cuts: LineSegments2; ends: number[] } | null = null;
+  /** Playback time (s); null = the live robot is shown. */
+  let playT: number | null = null;
+  let playing = false, playRate = 1, playSent = 0;
+  let pathAxis = "";
+
+  const at = (row: number, field: string): number => path!.data[row * path!.w + path!.col[field]] ?? 0;
+  const pathEnd = () => (path ? at(path.rows - 1, "t") : 0);
+
+  function setPath(p: Cell3DPath | null) {
+    clearGroup(pathRoot);
+    pathBox.makeEmpty();
+    pathDone = null;
+    const w = p?.fields?.length ?? 0;
+    const rows = w && Array.isArray(p!.data) ? Math.floor(p!.data.length / w) : 0;
+    const col = Object.fromEntries((p?.fields ?? []).map((f, i) => [f, i]));
+    path = rows > 1 && ["t", "x", "y", "z", "kind"].every(f => f in col) ? { rows, col, data: p!.data, w } : null;
+    pathAxis = p?.axis ?? "";
+    if (!path) { stopPlay(); request(); return; }
+
+    const cuts: number[] = [], rapids: number[] = [], ends: number[] = [];
+    const rapidBox = new Box3(), v = new Vector3();
+    for (let i = 1; i < rows; i++) {
+      const kind = at(i, "kind");
+      if (kind === 2) continue;
+      const out = kind === 1 ? rapids : cuts;
+      for (const r of [i - 1, i]) {
+        v.set(at(r, "x"), at(r, "y"), at(r, "z"));
+        out.push(v.x, v.y, v.z);
+        (kind === 1 ? rapidBox : pathBox).expandByPoint(v);
+      }
+      if (kind !== 1) ends.push(i);
+    }
+    if (pathBox.isEmpty()) pathBox.copy(rapidBox);
+    const size = pathBox.isEmpty() ? 50 : Math.max(10, pathBox.getSize(v).length());
+    pathTcp = Math.max(0.1, Math.min(1, (size * 0.18) / 46));
+    const palette = PALETTES[theme];
+    if (rapids.length) {
+      const g = new BufferGeometry();
+      g.setAttribute("position", new Float32BufferAttribute(rapids, 3));
+      const l = new LineSegments(g, new LineDashedMaterial({ color: palette.muted, dashSize: size / 60, gapSize: size / 80 }));
+      l.computeLineDistances();
+      pathRoot.add(l);
+    }
+    if (cuts.length) {
+      const line = (color: string, width: number) => {
+        const l = new LineSegments2(new LineSegmentsGeometry().setPositions(cuts), new LineMaterial({ color, linewidth: width }));
+        l.frustumCulled = false;
+        pathRoot.add(l);
+        return l;
+      };
+      line(palette.accent, 2.25);
+      const done = line(palette.hi, 3.25);
+      done.renderOrder = 1;
+      (done.material as LineMaterial).depthFunc = LessEqualDepth;
+      pathDone = { cuts: done, ends };
+    }
+    if (p!.zero) {
+      const z = triad(Math.max(12, Math.min(40, size * 0.18)), Math.max(0.35, Math.min(1.2, size * 0.005)), false);
+      toM4(poseOf(p!.zero), z.matrix);
+      z.matrixWorldNeedsUpdate = true;
+      pathRoot.add(z);
+      pathBox.expandByPoint(v.set(num(p!.zero.x), num(p!.zero.y), num(p!.zero.z)));
+    }
+    if (playT !== null) playT = Math.min(playT, pathEnd());
+    drawDone(playT === null ? -1 : rowAt(playT));
+    if (options.fit === "path" && !userMoved && view !== "follow") fitView(view);
+    request();
+  }
+
+  /** The last sample at or before `t`. */
+  function rowAt(t: number): number {
+    let lo = 0, hi = path!.rows - 1;
+    while (lo < hi) {
+      const mid = (lo + hi + 1) >> 1;
+      if (at(mid, "t") <= t) lo = mid; else hi = mid - 1;
+    }
+    return lo;
+  }
+
+  function drawDone(row: number) {
+    if (!pathDone) return;
+    let lo = 0, hi = pathDone.ends.length;
+    while (lo < hi) { const mid = (lo + hi) >> 1; if (pathDone.ends[mid] <= row) lo = mid + 1; else hi = mid; }
+    pathDone.cuts.visible = lo > 0;
+    pathDone.cuts.geometry.instanceCount = lo;
+  }
+
+  /** Whether a rotary table is what the path's A turns, so that playing the path turns it. */
+  function playsBack(st: MovingState): boolean {
+    const field = st.def.drive?.scale != null ? st.def.drive.field : "";
+    if (!field || !path || !("a" in path.col)) return false;
+    return pathAxis === "aux" ? field.startsWith("auxAxes.") : pathAxis === "joint4" && !field.startsWith("auxAxes.");
+  }
+
+  function posePlayback() {
+    if (!path || playT === null) return;
+    const i = rowAt(playT), next = Math.min(i + 1, path.rows - 1);
+    const t0 = at(i, "t"), t1 = at(next, "t");
+    const f = next > i && t1 > t0 && at(next, "kind") !== 2 ? Math.min(1, (playT - t0) / (t1 - t0)) : 0;
+    const now: Record<string, number> = {}, then: Record<string, number> = {};
+    for (const k of Object.keys(path.col)) { now[k] = at(i, k); then[k] = at(next, k); }
+    for (const st of fixMoving) {
+      if (!playsBack(st)) continue;
+      st.p = st.target = (now.a + (then.a - now.a) * f) * (st.def.drive!.scale ?? 1);
+      setMovingMatrix(st);
+    }
+    if (robot) {
+      const a = jointValues(robot, now), b = jointValues(robot, then), q: JointValues = {};
+      for (const j of robot.joints) {
+        const from = a[j.name] ?? 0;
+        let d = (b[j.name] ?? 0) - from;
+        // 179° to −179° is a 2° turn, not a full one.
+        if (j.type === "revolute" && Math.abs(d) > 180) d -= Math.round(d / 360) * 360;
+        q[j.name] = from + d * f;
+      }
+      qFrom = qTo = qNow = q;
+      const mix = (k: string) => now[k] + (then[k] - now[k]) * f;
+      const tcp = tcpFromStatus({ x: mix("x"), y: mix("y"), z: mix("z"), rz: "rz" in now ? mix("rz") : 0 });
+      const fl = poses(robot, q)[flangeName];
+      tcpLocal = tcp && fl ? mul(invertRigid(fl), tcp) : null;
+    }
+    drawDone(i);
+  }
+
+  function sendPlay() {
+    playSent = performance.now();
+    const i = path && playT !== null ? rowAt(playT) : 0;
+    // The line being run is the one the tool is on its way along.
+    const row = path && playT !== null && playT > at(i, "t") ? Math.min(i + 1, path.rows - 1) : i;
+    emit({ type: "play", t: playT, playing, line: path && playT !== null && "line" in path.col ? at(row, "line") : 0 });
+  }
+
+  function stopPlay() {
+    if (playT === null) return;
+    playT = null; playing = false;
+    drawDone(-1);
+    tcpLocal = null; qTo = {}; qNow = {};
+    onStatus(status);
+    sendPlay();
+  }
+
+  function play(cmd: { playing?: boolean; t?: number | null; rate?: number }) {
+    if (cmd.rate && cmd.rate > 0) playRate = cmd.rate;
+    if (cmd.t === null) { stopPlay(); return; }
+    if (!path) return;
+    if (typeof cmd.t === "number") playT = Math.max(0, Math.min(pathEnd(), cmd.t));
+    if (cmd.playing !== undefined) {
+      playing = cmd.playing;
+      if (playing && (playT === null || playT >= pathEnd())) playT = 0; // from the top
+    }
+    lastFrame = 0; // time does not run while nothing was drawn
+    applyGhost();
+    posePlayback();
+    sendPlay();
     request();
   }
 
@@ -1593,6 +1848,11 @@ export function createCellViewer(host: HTMLElement, init: Cell3DMountOptions = {
       const size = fb.getSize(new Vector3());
       fb.expandByScalar(Math.max(60, 0.18 * Math.max(size.x, size.y, size.z)));
       return fb;
+    }
+    if (options.fit === "path" && !pathBox.isEmpty()) {
+      const size = pathBox.getSize(new Vector3());
+      // Room for the tool that follows it; close up once the robot is hidden.
+      return pathBox.clone().expandByScalar(Math.max(options.robot === false ? 12 : 75, 0.15 * Math.max(size.x, size.y, size.z)));
     }
     world.updateMatrixWorld(true);
     const b = new Box3().setFromObject(robotRoot);
@@ -1642,7 +1902,7 @@ export function createCellViewer(host: HTMLElement, init: Cell3DMountOptions = {
       minU = Math.min(minU, r.dot(up));    maxU = Math.max(maxU, r.dot(up));
     }
     c.addScaledVector(right, (minR + maxR) / 2).addScaledVector(up, (minU + maxU) / 2);
-    let dist = 150;
+    let dist = options.fit === "path" ? 40 : 150;
     if (options.ortho) {
       // Orthographic: depth doesn't shrink anything, so fit the flat outline exactly.
       dist = Math.max(dist, ((maxU - minU) / 2) / tanV, ((maxR - minR) / 2) / tanH);
@@ -1739,6 +1999,13 @@ export function createCellViewer(host: HTMLElement, init: Cell3DMountOptions = {
     lastFrame = now;
     let again = false;
 
+    if (playing && playT !== null) {
+      playT += dt * playRate;
+      if (playT >= pathEnd()) { playT = pathEnd(); playing = false; sendPlay(); }
+      else { again = true; if (now - playSent > 100) sendPlay(); }
+      posePlayback();
+    }
+
     if (robot) {
       const a = Math.min(1, (now - animStart) / animDur);
       const q: JointValues = {};
@@ -1752,7 +2019,11 @@ export function createCellViewer(host: HTMLElement, init: Cell3DMountOptions = {
     }
 
     if (stepMoving(moving, dt)) again = true;
-    if (stepMoving(fixMoving, dt)) again = true;
+    if (stepMoving(fixMoving, dt)) {
+      again = true;
+      // The outline of something on a turning table goes with it.
+      if (selectedSel) boxOutline(selectOutline, groupFor(selectedSel), false);
+    }
 
     if (view === "follow" && tcpTriad.visible) {
       if (!haveFollow) { lastFollow.copy(tcpWorld); haveFollow = true; }
@@ -1870,6 +2141,7 @@ export function createCellViewer(host: HTMLElement, init: Cell3DMountOptions = {
     s.setProperty("--c3d-accent", p.accent);
     s.setProperty("--c3d-accent-soft", p.accentSoft);
     s.setProperty("--c3d-chip", p.chipBg);
+    s.setProperty("--c3d-surface", p.surface);
     s.setProperty("--c3d-hi", p.hi);
     s.setProperty("--c3d-set", p.set);
     s.background = p.bg;
@@ -1900,7 +2172,9 @@ export function createCellViewer(host: HTMLElement, init: Cell3DMountOptions = {
 
   function updateTitle() {
     const name = init.title || cell?.name || robot?.name || "";
-    titleEl.textContent = name || "3D view";
+    titleEl.textContent = options.cellPicker ? cell?.id ? cell.name || "Workcell" : "No workcell" : name || "3D view";
+    titleEl.classList.toggle("pick", !!options.cellPicker);
+    titleEl.setAttribute("role", options.cellPicker ? "button" : "note");
     titleEl.style.display = robot || cell ? "block" : "none";
     const notes = [cellNote, meshErrors ? `${meshErrors} mesh${meshErrors === 1 ? "" : "es"} didn't load` : ""].filter(Boolean);
     noteEl.textContent = notes.join(" · ");
@@ -1942,6 +2216,9 @@ export function createCellViewer(host: HTMLElement, init: Cell3DMountOptions = {
       fitView(view === "follow" ? "iso" : view);
   if (options.ortho) applyProjection();
     }
+    syncShown();
+    syncOverlayControls();
+    posePlayback();
     if (view === "follow") setView("follow");
     // A part queued for focus before its cell update arrived is now built — frame it.
     if (pendingFocus) focusObject(pendingFocus);
@@ -1965,7 +2242,9 @@ export function createCellViewer(host: HTMLElement, init: Cell3DMountOptions = {
         if (before && !options.trail) clearTrail();
         if (wasOrtho !== !!options.ortho) applyProjection();
         syncGround();
+        syncShown();
         syncOverlayControls();
+        updateTitle();
         rebuildMarkers();
         break;
       }
@@ -1980,7 +2259,9 @@ export function createCellViewer(host: HTMLElement, init: Cell3DMountOptions = {
         break;
       }
       case "preview": preview = cmd.preview ?? null; rebuildMarkers(); updateTool(); break;
-      case "conveyors": conveyors = Array.isArray(cmd.conveyors) ? cmd.conveyors : []; drawConveyors(); break;
+      case "conveyors": conveyors = Array.isArray(cmd.conveyors) ? cmd.conveyors : []; drawConveyors(); syncOverlayControls(); break;
+      case "path": setPath(cmd.path ?? null); break;
+      case "play": play(cmd); break;
       case "pieces": setPieces(Array.isArray(cmd.pieces) ? cmd.pieces : []); break;
       case "selectObject": {
         const t = cmd.target && typeof cmd.target.id === "string" && cmd.target.id

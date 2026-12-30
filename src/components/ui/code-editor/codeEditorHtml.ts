@@ -9,7 +9,7 @@ import { CODE_EDITOR_BUNDLE_JS } from "./codeEditorBundle.generated";
  * The initial text rides in `__SRS_INIT__` so the first paint already shows the program; every
  * later change goes through `window.__srs.apply(cmd)` (bridge.ts).
  */
-export function makeCodeEditorHtml(init: { text: string; readOnly: boolean }): string {
+export function makeCodeEditorHtml(init: { text: string; readOnly: boolean; language: "srs" | "gcode" }): string {
   // JSON in a <script>: break up "</" so a program containing "</script>" cannot end the tag.
   const initJson = JSON.stringify(init).replace(/<\//g, "<\\/");
   return `<!DOCTYPE html><html>

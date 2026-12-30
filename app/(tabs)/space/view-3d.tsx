@@ -5,6 +5,7 @@ import { StyleSheet, View } from "react-native";
 
 import { Cell3DView } from "@/src/components/ui/cell3d/Cell3DView";
 import { ArrayCellSheet } from "@/src/components/space/ArrayCellSheet";
+import { CellPickerSheet } from "@/src/components/space/CellPickerSheet";
 import { PointActionSheet, usePointPick } from "@/src/components/space/PointActionSheet";
 import { SceneEditorPanel } from "@/src/components/space/SceneEditorPanel";
 import { useSpaceSets } from "@/src/components/space/space3d";
@@ -25,7 +26,7 @@ import { useConnected, useRobotStatus } from "@/src/providers/RobotProvider";
  * tool-bar beside the view on wide screens, a bottom section under the view on narrow ones. Its edits
  * preview live in this same viewer (a local cell override) until saved.
  */
-const VIEW_OPTIONS: Cell3DOptions = { trail: true, locals: false, sets: false, toggles: ["points", "locals", "sets", "trail", "ground"] };
+const VIEW_OPTIONS: Cell3DOptions = { trail: true, locals: false, sets: false, cellPicker: true, toggles: ["points", "locals", "sets", "trail", "ground", "robot", "workcell"] };
 
 export default function View3DScreen() {
   const s = useRobotStatus();
@@ -39,6 +40,7 @@ export default function View3DScreen() {
 
   // The scene editor is a collapsible panel; its working scene previews in the viewer below.
   const [editing, setEditing] = useState(false);
+  const [choosingCell, setChoosingCell] = useState(false);
   const [editorOverride, setEditorOverride] = useState<Cell3DOverride | null>(null);
   // Two-way prop/part selection between the 3D view (click a model) and the editor toolbar.
   const [selectedObject, setSelectedObject] = useState<Cell3DObjectSel | null>(null);
@@ -59,6 +61,7 @@ export default function View3DScreen() {
       persistKey="screen"
       options={VIEW_OPTIONS}
       sets={sets}
+      onPickCell={() => { if (!editing) setChoosingCell(true); }}
       highlight={pick.highlight}
       onPick={pick.onPick}
       cellOverride={editing ? (editorOverride ?? undefined) : undefined}
@@ -121,7 +124,7 @@ export default function View3DScreen() {
         </View>
       ) : (
         <View style={[styles.body, styles.bodyNarrow]}>
-          <View style={styles.mainCol}>
+          <View style={[styles.mainCol, editing && styles.mainColEditing]}>
             {viewer}
             {readout}
           </View>
@@ -130,6 +133,7 @@ export default function View3DScreen() {
       )}
 
       <PointActionSheet point={pick.point} onClose={pick.close} />
+      <CellPickerSheet visible={choosingCell} onClose={() => setChoosingCell(false)} />
       <ArrayCellSheet cell={pick.cell} onClose={pick.close} />
       {!connected && <NotConnectedOverlay />}
     </View>
@@ -144,9 +148,11 @@ const styles = StyleSheet.create({
   // Wide: view + readout on the left, editor tool-bar on the right.
   rowWide: { flexDirection: "row" },
   mainCol: { flex: 1, gap: spacing.md, minWidth: 0 },
+  // The view gives way to the readout under it, never the other way: a minimum on the view alone
+  // would push the readout out of this column and under the editor.
+  mainColEditing: { minHeight: 290 },
   viewer: {
     flex: 1,
-    minHeight: 240,
     borderRadius: radii.lg,
     borderWidth: StyleSheet.hairlineWidth,
     borderColor: colors.border,
@@ -163,7 +169,7 @@ const styles = StyleSheet.create({
   },
   bottomPanel: {
     flex: 1,
-    minHeight: 220,
+    minHeight: 180,
     marginHorizontal: -(spacing.sm + 2),
     marginBottom: -spacing.md,
     borderTopWidth: StyleSheet.hairlineWidth,

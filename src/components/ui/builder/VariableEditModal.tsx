@@ -10,8 +10,11 @@ import {
   TouchableOpacity,
   View,
 } from "react-native";
-import { Check, ChevronDown, Minus, Plus, X } from "lucide-react-native";
-import { colors, accents } from "@/src/components/ui/kit";
+import { Check, ChevronDown, Crosshair, Minus, Plus, X } from "lucide-react-native";
+import { Button, colors, accents } from "@/src/components/ui/kit";
+import { usePoints } from "@/src/providers/RobotProvider";
+import { robotClient } from "@/src/services/RobotConnectService";
+import { PointRefField } from "./catalogFieldControls";
 import { useKeyboardStableCard } from "@/src/platform/keyboard";
 import {
   ListElementType,
@@ -20,6 +23,8 @@ import {
   hasScalarElements,
   itemScalar,
   numberItem,
+  POINT_AXES,
+  type PointAxis,
   variableList,
   type ParamMode,
 } from "@/src/models/robotModels";
@@ -27,7 +32,7 @@ import { ms } from "./builderStyles";
 import { ExpressionInput } from "./NumericInputs";
 import { newId } from "./stepUtils";
 
-export type VarType = "number" | "boolean" | "list" | "stopwatch" | "string" | "image" | "computed";
+export type VarType = "number" | "boolean" | "point" | "list" | "stopwatch" | "string" | "image" | "computed";
 
 /** The routine-parameter choices (ProgramVariable.paramMode) with what each does. */
 const PARAM_MODES: { value: ParamMode | "none"; label: string; hint: string }[] = [
@@ -50,6 +55,7 @@ const TYPE_OPTIONS: { key: VarType; label: string; desc: string; color: string; 
   { key: "boolean",   label: "Boolean",   desc: "True or false, stored as 1 or 0",     color: colors.success, bg: colors.successSoft, border: "#bbf7d0" },
   { key: "string",    label: "String",    desc: "Text, with $var interpolation",       color: "#ea580c", bg: "#fff7ed", border: "#fed7aa" },
   { key: "image",     label: "Image",     desc: "A camera frame, from CaptureImage",   color: "#0891b2", bg: "#e0f2fe", border: "#7dd3fc" },
+  { key: "point",     label: "Point",     desc: "One position: x, y, z, rx, ry, rz",   color: "#0891b2", bg: "#ecfeff", border: "#a5f3fc" },
   { key: "list",      label: "List",      desc: "Numbers, booleans, points or records", color: "#7c3aed", bg: "#f5f3ff", border: "#c4b5fd" },
   { key: "stopwatch", label: "Stopwatch", desc: "Elapsed milliseconds",                color: "#0891b2", bg: "#e0f2fe", border: "#7dd3fc" },
   { key: "computed",  label: "Property",  desc: "A formula, re-evaluated every time it is read", color: "#be185d", bg: "#fdf2f8", border: "#fbcfe8" },
@@ -85,6 +91,53 @@ function InitialValueExprHint({ boolean }: { boolean?: boolean }) {
         ? <Text> Anything non-zero is <Text style={{ fontWeight: "700" }}>True</Text>, so a comparison like <Text style={{ fontWeight: "700", color: "#7c3aed" }}>$count &gt; 5</Text> works directly.</Text>
         : null}
     </Text>
+  );
+}
+
+/** A point's six axes as typed. */
+type Pose = Record<PointAxis, string>;
+const ZERO_POSE: Pose = { x: "0", y: "0", z: "0", rx: "0", ry: "0", rz: "0" };
+const poseText = (p: Partial<Record<PointAxis, number>>): Pose =>
+  Object.fromEntries(POINT_AXES.map(a => [a, String(Math.round((p[a] ?? 0) * 1000) / 1000)])) as Pose;
+
+/** The starting position of a point variable: typed, taken from the robot, or copied from a saved point. */
+function PoseFields({ pose, onChange }: { pose: Pose; onChange: (p: Pose) => void }) {
+  const points = usePoints();
+  const position = robotClient.programPosition();
+  return (
+    <>
+      <Text style={[ms.fieldLabel, { marginTop: 12 }]}>STARTS AT</Text>
+      {[POINT_AXES.slice(0, 3), POINT_AXES.slice(3)].map((row, i) => (
+        <View key={i} style={{ flexDirection: "row", gap: 8, marginTop: 6 }}>
+          {row.map(a => (
+            <View key={a} style={{ flex: 1 }}>
+              <Text style={{ fontSize: 11, fontWeight: "600", color: colors.textMuted }}>{a.toUpperCase()}  ({i === 0 ? "mm" : "°"})</Text>
+              <TextInput
+                style={[ms.input, { marginTop: 3 }]}
+                value={pose[a]}
+                onChangeText={t => { if (/^-?\d*\.?\d*$/.test(t)) onChange({ ...pose, [a]: t }); }}
+                keyboardType="numbers-and-punctuation"
+                selectTextOnFocus
+                accessibilityLabel={a.toUpperCase()}
+              />
+            </View>
+          ))}
+        </View>
+      ))}
+      <Button label="Use the robot's position now" variant="secondary" size="sm" disabled={!position} style={{ marginTop: 10 }}
+        icon={<Crosshair size={14} color={position ? colors.accent : colors.textFaint} />}
+        onPress={() => { const p = robotClient.programPosition(); if (p) onChange(poseText(p)); }} />
+      {points.length > 0 && (
+        <>
+          <Text style={[ms.fieldLabel, { marginTop: 12 }]}>OR COPY A SAVED POINT</Text>
+          <PointRefField label="Copy a saved point" pointId={undefined} pointName={undefined} points={points}
+            onChange={p => { if (p) onChange(poseText(p)); }} />
+        </>
+      )}
+      <Text style={ms.hintText}>
+        The program can change it while it runs, with Set Variable.
+      </Text>
+    </>
   );
 }
 
@@ -131,6 +184,7 @@ export function VariableEditModal({
   const [elemType,   setElemType]   = useState<ListElementType>("Number");
   const [elemPickerOpen, setElemPickerOpen] = useState(false);
   const [listValues, setListValues] = useState<string[]>([]);
+  const [pose,       setPose]       = useState<Pose>(ZERO_POSE);
   const [isGlobal,          setIsGlobal]          = useState(false);
   const [displayOnMonitor,  setDisplayOnMonitor]  = useState(false);
   const [isInput,           setIsInput]           = useState(false);
@@ -173,7 +227,11 @@ export function VariableEditModal({
       // here for all of them — a variable switched to a list and back keeps what was typed.
       setValueExpr(variable.valueExpression || undefined);
       const list = variableList(variable);
-      if (list) {
+      if (variable.isPoint) {
+        setVarType("point");
+        setPose(poseText(list!.items[0]));
+        setValue("0"); setStringVal(""); setListValues([]);
+      } else if (list) {
         setVarType("list");
         setElemType(list.elementType);
         // Only the scalar element types are editable by hand, so only they seed the value
@@ -205,7 +263,7 @@ export function VariableEditModal({
         setStringVal(""); setListValues([]);
       }
     } else {
-      setName(""); setValue("0"); setValueExpr(undefined); setStringVal(""); setDesc(""); setVarType(defaultType ?? "number"); setElemType(defaultElementType ?? "Number"); setListValues([]); setIsGlobal(false); setDisplayOnMonitor(false); setIsPersistent(false);
+      setName(""); setValue("0"); setValueExpr(undefined); setStringVal(""); setDesc(""); setVarType(defaultType ?? "number"); setElemType(defaultElementType ?? "Number"); setListValues([]); setPose(ZERO_POSE); setIsGlobal(false); setDisplayOnMonitor(false); setIsPersistent(false);
     }
   }, [variable, visible]);
 
@@ -279,7 +337,9 @@ export function VariableEditModal({
     setListValues(prev => prev.filter((_, i) => i !== index));
   }
 
-  const refLabel = varType === "list"
+  const refLabel = varType === "point"
+    ? <Text style={ms.hintText}>Move to it as <Text style={{ color: "#0891b2", fontWeight: "600" }}>${name.trim() || "name"}</Text>, or read one axis with <Text style={{ color: "#0891b2", fontWeight: "600" }}>${name.trim() || "name"}.x</Text>.</Text>
+    : varType === "list"
     ? elemType === "Point"
       ? <Text style={ms.hintText}>Referenced as <Text style={{ color: "#0891b2", fontWeight: "600" }}>${name.trim() || "name"}[0].x</Text> in expressions. Elements are added while the program runs.</Text>
       : elemType === "Record"
@@ -435,6 +495,8 @@ export function VariableEditModal({
                 </View>
               )}
             </>
+          ) : varType === "point" ? (
+            <PoseFields pose={pose} onChange={setPose} />
           ) : varType === "list" ? (
             <>
               {/* Element type — opens the element picker sheet below. Presented like the
@@ -657,7 +719,7 @@ export function VariableEditModal({
             </>
           )}
 
-          {(varType === "number" || varType === "boolean" || varType === "stopwatch" || varType === "string" || varType === "image" || varType === "computed") && (
+          {varType !== "list" && (
             <>
               <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", marginTop: 14, paddingVertical: 10, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.border }}>
                 <View style={{ flex: 1, marginRight: 12 }}>
@@ -687,7 +749,7 @@ export function VariableEditModal({
                   />
                 </View>
               )}
-              <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingVertical: 10, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.border }}>
+              {varType !== "point" && <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingVertical: 10, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.border }}>
                 <View style={{ flex: 1, marginRight: 12 }}>
                   <Text style={{ fontSize: 13, fontWeight: "600", color: colors.text }}>Global Variable</Text>
                   <Text style={{ fontSize: 11, color: colors.textMuted, marginTop: 2, lineHeight: 15 }}>
@@ -701,7 +763,7 @@ export function VariableEditModal({
                   onValueChange={setIsGlobal}
                   trackColor={{ false: colors.border, true: colors.success }}
                 />
-              </View>
+              </View>}
               <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingVertical: 10, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.border }}>
                 <View style={{ flex: 1, marginRight: 12 }}>
                   <Text style={{ fontSize: 13, fontWeight: "600", color: varType === "computed" ? colors.textFaint : colors.text }}>Persistent</Text>
@@ -766,20 +828,23 @@ export function VariableEditModal({
                   //
                   // A row switched from Numbers to Booleans coerces on the usual rule —
                   // anything non-zero is true — rather than being discarded.
-                  items: varType !== "list" ? undefined
+                  items: varType === "point"
+                    ? [Object.fromEntries(POINT_AXES.map(a => [a, parseFloat(pose[a]) || 0]))]
+                    : varType !== "list" ? undefined
                     : elemType === "Number"  ? listValues.map(v => numberItem(parseFloat(v) || 0))
                     : elemType === "Boolean" ? listValues.map(v => booleanItem((parseFloat(v) || 0) !== 0))
                     : keptItems,
-                  elementType: varType === "list" ? elemType : undefined,
+                  elementType: varType === "list" ? elemType : varType === "point" ? "Point" : undefined,
+                  isPoint:     varType === "point"     ? true : undefined,
                   isBoolean:   varType === "boolean"   ? true : undefined,
                   isStopwatch: varType === "stopwatch" ? true : undefined,
                   isString:    varType === "string"    ? true : undefined,
                   stringValue: varType === "string"    ? stringVal : undefined,
                   isImage:     varType === "image"     ? true : undefined,
                   isGlobal:        (varType === "number" || varType === "boolean" || varType === "stopwatch" || varType === "string" || varType === "image") ? (isGlobal        || undefined) : undefined,
-                  displayOnMonitor:(varType === "number" || varType === "boolean" || varType === "stopwatch" || varType === "string" || varType === "image") ? (displayOnMonitor || undefined) : undefined,
+                  displayOnMonitor:(varType === "point" || varType === "number" || varType === "boolean" || varType === "stopwatch" || varType === "string" || varType === "image") ? (displayOnMonitor || undefined) : undefined,
                   isInput:         (varType === "number" || varType === "boolean" || varType === "string") ? (isInput || undefined) : undefined,
-                  isPersistent:    (varType === "number" || varType === "boolean" || varType === "string"    || varType === "image") ? (isPersistent || undefined) : undefined,
+                  isPersistent:    (varType === "point" || varType === "number" || varType === "boolean" || varType === "string"    || varType === "image") ? (isPersistent || undefined) : undefined,
                   description: desc.trim() || undefined,
                   // Only a routine's variables are parameters; elsewhere an imported mode is kept as is.
                   paramMode: isRoutine ? paramMode : variable?.paramMode,

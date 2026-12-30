@@ -12,8 +12,11 @@ export type NativeGamepadState = {
   connected: boolean;
   /** [leftX, leftY, rightX, rightY, hatX, hatY] (Android AXIS_X/Y/Z/RZ/HAT_X/HAT_Y). */
   axes: number[];
-  /** [A, B, X, Y, L1, R1, L2, R2]. The jog uses 4 (LB) and 5 (RB) for rotation. */
+  /** [A, B, X, Y, L1, R1, L2, R2, Back, Start, L3, R3, D-pad up, down, left, right]. A build made
+   *  before the button mapping stops after R2 (its D-pad is on the hat axes only). */
   buttons: boolean[];
+  /** The same buttons as 0..1, with the triggers analogue. Absent on that older build. */
+  values?: number[];
 };
 
 type NativeGamepad = {

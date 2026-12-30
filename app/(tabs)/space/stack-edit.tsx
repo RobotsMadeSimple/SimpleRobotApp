@@ -23,12 +23,12 @@ import {
 import { pointIdsByName, spaceSets, SpaceEditLayout, SpacePreview3D, stackSet, UNLIMITED_STACK_PREVIEW } from "@/src/components/space/space3d";
 import type { Cell3DPreview } from "@/src/components/ui/cell3d/bridge";
 import { RobotStack } from "@/src/models/robotModels";
-import { useGrids, usePoints, useStacks } from "@/src/providers/RobotProvider";
+import { useConnected, useGrids, usePoints, useRobotStatus, useStacks } from "@/src/providers/RobotProvider";
 import { robotClient } from "@/src/services/RobotConnectService";
 import { ArrayCellSheet } from "@/src/components/space/ArrayCellSheet";
 import { usePointPick } from "@/src/components/space/PointActionSheet";
 import { router, useLocalSearchParams } from "expo-router";
-import { ChevronRight, X } from "lucide-react-native";
+import { ChevronRight, Crosshair, X } from "lucide-react-native";
 import { useEffect, useMemo, useState } from "react";
 import {
   KeyboardAvoidingView,
@@ -104,6 +104,13 @@ function OptionalCountInput({
   );
 }
 
+/** Reads the live position on its own, so the status broadcast re-renders only this button. */
+function TeachStepButton({ onTeach, disabled }: { onTeach: (p: { x: number; y: number; z: number }) => void; disabled: boolean }) {
+  const { x, y, z } = useRobotStatus();
+  const connected = useConnected();
+  return <TeachButton onPress={() => onTeach({ x, y, z })} disabled={disabled || !connected} />;
+}
+
 // ── Screen ────────────────────────────────────────────────────────────────────
 
 /** The fields that place the cells (a rename alone keeps the saved cells movable). */
@@ -171,9 +178,17 @@ export default function StackEditPage() {
       ? "Base point not found"
       : !draft.maxCount ? `No max count: first ${UNLIMITED_STACK_PREVIEW} shown` : undefined;
 
-  // Teach opens the stack wizard. A saved stack is re-taught in place (same id); a new one is
+  // Teach: the tool is at the second item now, so the step is from the base point to here.
+  const base = points.find(p => p.name === draft.basePointName);
+  const teachStep = (p: { x: number; y: number; z: number }) => {
+    if (!base) return;
+    const step = (to: number, from: number) => +(to - from).toFixed(3);
+    set({ offsetX: step(p.x, base.x), offsetY: step(p.y, base.y), offsetZ: step(p.z, base.z) });
+  };
+
+  // Calibrate opens the stack wizard. A saved stack is re-taught in place (same id); a new one is
   // created by the wizard, so it replaces this blank page and Done returns to the stack list.
-  function openTeach() {
+  function openCalibrate() {
     if (isNew) {
       const name = draft.name.trim();
       router.replace(name ? `/space/stack-teach?name=${encodeURIComponent(name)}` : "/space/stack-teach");
@@ -238,14 +253,14 @@ export default function StackEditPage() {
             </FieldGroup>
           );
 
-          // The step offset, with the teach wizard right beside it since teaching is what fills
-          // it in (it replaces the base point and step).
+          // The step offset: Teach fills it from where the robot is, the wizard measures the whole
+          // stack (it replaces the base point and step).
           const offset = (
             <FieldGroup>
               <SectionHeading
                 title="Step offset"
                 unit="mm per index step"
-                action={<TeachButton onPress={openTeach} />}
+                action={<TeachStepButton onTeach={teachStep} disabled={!base} />}
               />
               <View>
                 <View style={s.axisRow}>
@@ -265,10 +280,16 @@ export default function StackEditPage() {
                 </View>
               </View>
               <FieldHint>
-                {isNew
-                  ? "Teach jogs the robot to the first item and one more and works out the step for you, or enter it by hand."
-                  : "Teach re-jogs the robot to the stack's items and replaces the base point and step."}
+                {base
+                  ? "Teach uses the robot's position now as the second item. The wizard takes you to the first item and one more, and saves both the base point and the step."
+                  : "Pick a base point to use Teach. The wizard takes you to the first item and one more, and saves both the base point and the step."}
               </FieldHint>
+              <Button
+                variant="secondary"
+                label={isNew ? "Calibrate with the wizard" : "Recalibrate with the wizard"}
+                icon={<Crosshair size={16} color={colors.textSecondary} />}
+                onPress={openCalibrate}
+              />
             </FieldGroup>
           );
 

@@ -1,14 +1,21 @@
 import React, { useMemo, useState } from "react";
-import { Modal, Pressable, ScrollView, Text, TextInput, TouchableOpacity, View } from "react-native";
+import { Modal, Platform, Pressable, ScrollView, Text, TextInput, TouchableOpacity, View } from "react-native";
 import { ChevronLeft, Search, X } from "lucide-react-native";
 import { ms } from "@/src/components/ui/builder/builderStyles";
-import { pt } from "@/src/components/ui/builder/StepTypePicker";
+import { pickerTileWidth, pt } from "@/src/components/ui/builder/StepTypePicker";
 import { usePaneLayout } from "@/src/components/ui/responsive";
 import { colors, spacing } from "@/src/components/ui/kit";
+import { useKeyboardStableCard } from "@/src/platform/keyboard";
+
+const MONO = Platform.select({ ios: "Menlo", default: "monospace" });
 
 type IconC = React.ComponentType<{ size?: number; color?: string }>;
 
-export type PickerItem = { key: string; label: string; description: string; icon: IconC };
+export type PickerItem = {
+  key: string; label: string; description: string; icon: IconC;
+  /** Shown in monospace under the description, such as the code it writes. */
+  code?: string;
+};
 export type PickerGroup = { key: string; label: string; description: string; icon: IconC; color: string; soft: string; items: PickerItem[] };
 
 /**
@@ -16,13 +23,15 @@ export type PickerGroup = { key: string; label: string; description: string; ico
  * tiles → tap one for its items (with a back arrow and the group's description), and a search box
  * that lists matching items from every group, each tagged with its group.
  */
-export function GroupedPickerModal({ visible, title, searchPlaceholder, noun, groups, onPick, onClose }: {
+export function GroupedPickerModal({ visible, title, searchPlaceholder, noun, groups, filter, onPick, onClose }: {
   visible: boolean;
   title: string;
   searchPlaceholder: string;
   /** Singular word for the count lines ("tool", "filter"). */
   noun: string;
   groups: PickerGroup[];
+  /** Which items match a search (lower case), in place of matching on names and descriptions. */
+  filter?: (query: string) => PickerGroup[];
   onPick: (key: string) => void;
   onClose: () => void;
 }) {
@@ -32,7 +41,9 @@ export function GroupedPickerModal({ visible, title, searchPlaceholder, noun, gr
   const paneLayout = usePaneLayout();
   const isWide = paneLayout !== "single";
   const cols = paneLayout === "desktop" ? 4 : paneLayout === "split" ? 3 : 2;
-  const tileWidth = (gridWidth - spacing.sm * (cols - 1)) / cols;
+  const tileWidth = pickerTileWidth(gridWidth, cols);
+
+  const { scrollRef, onScroll, onCardLayout, cardStyle, contentPaddingBottom } = useKeyboardStableCard(visible);
 
   // Each opening starts fresh: no search, back at the group grid.
   const [wasVisible, setWasVisible] = useState(visible);
@@ -44,10 +55,11 @@ export function GroupedPickerModal({ visible, title, searchPlaceholder, noun, gr
   const q = search.trim().toLowerCase();
   const results = useMemo(() => {
     if (!q) return null;
+    if (filter) return filter(q).flatMap(g => g.items.map(i => ({ item: i, group: g })));
     return groups.flatMap(g => g.items
       .filter(i => i.label.toLowerCase().includes(q) || i.description.toLowerCase().includes(q) || g.label.toLowerCase().includes(q))
       .map(i => ({ item: i, group: g })));
-  }, [q, groups]);
+  }, [q, groups, filter]);
   const active = activeKey ? groups.find(g => g.key === activeKey) ?? null : null;
   const plural = (n: number) => `${n} ${noun}${n !== 1 ? "s" : ""}`;
 
@@ -65,6 +77,7 @@ export function GroupedPickerModal({ visible, title, searchPlaceholder, noun, gr
         <View style={[pt.tileIcon, { backgroundColor: g.soft }]}><Icon size={20} color={g.color} /></View>
         <Text style={[pt.tileLabel, { color: g.color }]} numberOfLines={2}>{i.label}</Text>
         <Text style={pt.tileSub} numberOfLines={3}>{i.description}</Text>
+        {!!i.code && <Text style={{ fontSize: 12, fontWeight: "600", color: colors.textSecondary, fontFamily: MONO }}>{i.code}</Text>}
         {showGroup && (
           <View style={[pt.catTag, { backgroundColor: g.soft }]}>
             <Text style={[pt.catTagText, { color: g.color }]} numberOfLines={1}>{g.label}</Text>
@@ -95,7 +108,7 @@ export function GroupedPickerModal({ visible, title, searchPlaceholder, noun, gr
   return (
     <Modal visible={visible} transparent animationType="fade" onRequestClose={onClose}>
       <Pressable style={pt.overlay} onPress={onClose}>
-        <Pressable style={[pt.card, isWide && pt.cardWide]} onPress={() => {}}>
+        <Pressable onLayout={onCardLayout} style={[pt.card, isWide && pt.cardWide, cardStyle]} onPress={() => {}}>
           <View style={ms.header}>
             {active && !q ? (
               <TouchableOpacity style={pt.backRow} onPress={() => setActiveKey(null)} hitSlop={8} activeOpacity={0.7}
@@ -130,9 +143,13 @@ export function GroupedPickerModal({ visible, title, searchPlaceholder, noun, gr
           </View>
 
           <ScrollView
+            ref={scrollRef}
+            onScroll={onScroll}
+            scrollEventThrottle={16}
+            style={{ flexShrink: 1, minHeight: 0 }}
             showsVerticalScrollIndicator={false}
             bounces={false}
-            contentContainerStyle={{ paddingBottom: spacing.xl }}
+            contentContainerStyle={{ paddingBottom: spacing.xl + contentPaddingBottom }}
             keyboardShouldPersistTaps="always"
             onLayout={e => setGridWidth(e.nativeEvent.layout.width)}
           >

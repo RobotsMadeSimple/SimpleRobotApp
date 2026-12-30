@@ -37,19 +37,19 @@ const fixtures = findSrs(join(CONTROLLER, "RobotControl.Tests"));
 
 // The spec's complete example (docs/program-language.md §6.7) and a sweep of §6.5's forms.
 const SPEC_EXAMPLE = `#!srs 1
-var count = 0              # Parts placed this run
-var ok: bool = off
-var grams = 0
-var target = 25            # Fill weight (g)
-var parts: list point
-global persistent monitor var runs = 0
-param inout height = 20
-computed area = $w * $h
+var $count = 0              # Parts placed this run
+var $ok: bool = off
+var $grams = 0
+var $target = 25            # Fill weight (g)
+var $parts: list[point]
+global persistent monitor var $runs = 0
+param inout $height = 20
+computed $area = $w * $h
 
 ## Setup
 SetTool Gripper
 SetSpeedL 200, accel=800, decel=800
-prompt "Load the tray and press Start", buttons=("Start", "Cancel"), result=$ok
+prompt "Load the tray and press Start", buttons=["Start", "Cancel"], result=$ok
 if $ok == 1
   exit "Cancelled by operator"
 end
@@ -134,6 +134,7 @@ ok(typeOf("movel Pick1", "movel") === "keyword", "keywords are case-insensitive"
 ok(typeOf("MoveL Wait", "Wait") === "name", "a keyword word in argument position is a name");
 ok(typeOf("MoveL Pick1, speed=200", "speed") === "argName", "speed= is an argName");
 ok(typeOf("MoveL Pick1, speed=200", "200") === "number", "200 is a number");
+ok(typeOf("MoveL x=10×3", "×") === "operator" && typeOf("MoveL x=10÷3", "÷") === "operator", "× and ÷ are operators");
 ok(JSON.stringify(types("Wait 500ms").slice(1)) === JSON.stringify([["500", "number"], ["ms", "unit"]]), "500ms → number + unit");
 ok(typeOf("Wait 1.5s", "s") === "unit", "1.5s unit");
 ok(typeOf("if $count > 5 and $ok", "if") === "flow", "if is flow");
@@ -144,9 +145,9 @@ ok(typeOf("# hello", "# hello") === "comment", "# is a comment");
 ok(typeOf("#!srs 1", "#!srs 1") === "pragma", "pragma");
 ok(typeOf("@name \"Approach\"", "@name") === "attr", "@name is an attr");
 ok(typeOf("SetOutput stb 1 on", "on") === "bool", "on is a bool");
-ok(typeOf("var count = 0", "var") === "decl", "var is decl");
-ok(typeOf("var ok: bool = off", "bool") === "decl", "bool type is decl");
-ok(typeOf("global persistent monitor var runs = 0", "persistent") === "decl", "persistent is decl");
+ok(typeOf("var $count = 0", "var") === "decl", "var is decl");
+ok(typeOf("var $ok: bool = off", "bool") === "decl", "bool type is decl");
+ok(typeOf("global persistent monitor var $runs = 0", "persistent") === "decl", "persistent is decl");
 ok(typeOf("$count = $count + 1", "=") === "operator", "assignment =");
 {
   const t = types(`status "Slot {$count} light"`);
@@ -175,8 +176,8 @@ ok(typeOf("SetJointPosition J3, 90", "J3") === "bool", "J<n> is a value word");
   srsTokenizeLine("MoveC P3,", st);
   ok(typeOf("  Wait=2", "Wait", st) === "argName", "continuation line: first word is not a statement");
   const st2 = srsStartState();
-  srsTokenizeLine("prompt \"x\", buttons=(\"A\",", st2);
-  ok(typeOf("  \"B\")", "\"", st2) === "string" || types("  \"B\")", st2).length > 0, "open paren continues the line");
+  srsTokenizeLine("prompt \"x\", buttons=[\"A\",", st2);
+  ok(typeOf("  \"B\"]", "\"", st2) === "string" || types("  \"B\")", st2).length > 0, "open paren continues the line");
 }
 {
   // A catalog keyword set replaces the defaults.
@@ -196,6 +197,7 @@ const fakeCatalog: StepCatalog = catalog ?? {
       syntax: "MoveL <target>[, speed=…]", summary: "",
       fields: [
         { key: "target", arg: "", position: 0, label: "Target", group: "", kind: "target", default: null, exprKey: null, required: false },
+        { key: "offset", arg: "offset", position: null, label: "Offset", group: "", kind: "axes6", default: null, exprKey: null, required: false },
         { key: "speed", arg: "speed", position: null, label: "Speed", group: "", kind: "number", unit: "mm/s", default: null, exprKey: "speed", required: false },
         { key: "blend", arg: "blend", position: null, label: "Blend", group: "", kind: "bool", default: false, exprKey: null, required: false },
         { key: "moveStopMode", arg: "untilMode", position: null, label: "When true", group: "", kind: "enum", default: "stop", exprKey: null, required: false,
@@ -211,7 +213,15 @@ const data = buildSrsCompletionData(fakeCatalog, { points: ["Pick1", "Place 2"],
 const labels = (r: ReturnType<typeof srsCompletionsAt>) => r?.items.map(i => i.label) ?? [];
 
 ok(labels(srsCompletionsAt("Mo", 2, data)).includes("MoveL"), "line start: MoveL");
-ok(srsCompletionsAt("Mo", 2, data)?.items.find(i => i.label === "MoveL")?.snippet?.startsWith("MoveL ${") === true, "MoveL completes as a snippet");
+ok(srsCompletionsAt("Mo", 2, data)?.items.find(i => i.label === "MoveL")?.snippet === "MoveL ${}", "MoveL completes with no placeholder text");
+{
+  const again = srsCompletionsAt("Mo Pick1", 2, data)?.items.find(i => i.label === "MoveL");
+  ok(again?.insert === "MoveL" && !again.snippet, "changing the word of a written line only changes the word");
+  ok(labels(srsCompletionsAt("MoveL ", 6, data, "", { explicit: true })).includes("Pick1"), "MoveL then suggests points");
+  // No suggestion at the start of a line may type a word that is not SRS: fields are empty.
+  for (const i of srsCompletionsAt("", 0, data, "", { explicit: true })?.items ?? [])
+    ok(!/\$\{[^}]+\}/.test(i.snippet ?? ""), `${i.label} inserts placeholder text: ${i.snippet}`);
+}
 ok(labels(srsCompletionsAt("  rep", 5, data)).includes("repeat"), "line start (indented): repeat");
 ok(labels(srsCompletionsAt("MoveL ", 6, data)).includes("Pick1"), "MoveL target: points");
 {
@@ -267,5 +277,64 @@ if (catalog) {
 }
 
 console.log(`\nsrs tokens: ${sources.length} source(s) (${fixtures.length} controller fixture file(s)), ${lines} lines, ${tokens} tokens${catalog ? ", real catalog" : ""}`);
+// ── The robot's position as a value: $p = here, $pts.append(here) ──
+for (const before of ["$p = he", "$pts[0] = he", "$pts.append(he", "$pts.insert(2, he"])
+  ok(!!srsCompletionsAt(before, before.length, null)?.items.some(i => i.label === "here"), `completes here after: ${before}`);
+
+// ── Grids: picking the word leads to the grids, picking one to its cell ──
+{
+  const items = (t: string) => srsCompletionsAt(t, t.length, data)?.items ?? [];
+  ok(items("MoveL ").find(i => i.label === "grid")?.then === true, "picking grid lists the grids next");
+  ok(!items("MoveL ").some(i => i.label === "stack"), "no stack entry on a robot without stacks");
+  ok(items("MoveL grid").map(i => i.insert).join() === "grid ", "typing grid does not choose a grid");
+  ok(items("MoveL Tr").some(i => i.label === "grid Tray"), "… and so does typing a grid's name");
+  ok(items("MoveL grid ")[0]?.snippet === "Tray[${}]", "a grid's name goes in with its cell");
+  ok(srsCompletionsAt("MoveL grid T[0]", 12, data)?.items[0]?.insert === "Tray", "… but keeps a cell that is there");
+}
+
+// ── Pins and axes by name ──
+if (catalog) {
+  const d2 = { ...data, names: { ...data.names, loadCells: ["$io.Nano.Scale"], axes: ["$aux.Feeder.Lift"], outputs: ["$io.Nano.Valve", "$stb.out1"] } };
+  const at = (t: string) => srsCompletionsAt(t, t.length, d2)?.items.map(i => i.label) ?? [];
+  ok(at("Tare ")[0] === "$io.Nano.Scale" && !at("Tare ").includes("device"), "Tare suggests the load cells, not device=");
+  ok(at("Tare $")[0] === "$io.Nano.Scale" && at("Tare $sc")[0] === "$io.Nano.Scale", "… and after a $");
+  ok(at("AuxMove $aux.Feeder.Lift, ").includes("distance") && !at("AuxMove $aux.Feeder.Lift, ").some(l => l === "axis" || l.startsWith("$")), "the axis is asked for once");
+  ok(at("GripperAction close, ")[0] === "$aux.Feeder.Lift", "GripperAction close, then the axis");
+  ok(at("SetOutput ").slice(0, 2).join() === "$io.Nano.Valve,$stb.out1" && at("SetOutput $io.Nano.Valve ").join() === "on,off,toggle", "SetOutput suggests the outputs, then on / off");
+  ok(at("AuxMove device=Aux, ").includes("axis"), "device= written out still offers axis=");
+}
+
+// ── var $name: list[number] = [1, 2] ──
+{
+  const at = (t: string) => srsCompletionsAt(t, t.length, data)?.items ?? [];
+  ok(at("var $a: ").some(i => i.insert === "list[number]") && at("var $a: li").every(i => i.insert.startsWith("list[")), "the types after var $a:");
+  ok(at("var $a: list[")[0]?.insert === "number]", "what the list holds");
+  ok(at("var $pts: list[point] = [(").map(i => i.label).join() === "x,y,z,rz,rx,ry", "the axes of a point in a list");
+  ok(!types("var $a: list[number] = [1, 2]").some(([, k]) => k === "error"), "brackets tokenize");
+}
+
+// ── A position written out: the axes left ──
+{
+  const at = (t: string) => labels(srsCompletionsAt(t, t.length, data));
+  const axes = (t: string) => at(t).filter(l => /^r?[xyz]$/.test(l)).join();
+  ok(at("movel x=100,").slice(0, 5).join() === "y,z,rz,rx,ry", "after x=100, the other axes come first");
+  ok(at("movel x=100,").includes("speed"), "… and the settings after them");
+  ok(srsCompletionsAt("movel x=100,", 12, data)?.items[0].insert === " y=", "a space goes in after the comma when there is none");
+  ok(srsCompletionsAt("movel x=100, ", 13, data)?.items[0].insert === "y=", "… and only then");
+  ok(axes("MoveL x=1, y=2, z=3, speed=5, ") === "rz,rx,ry", "only the axes left");
+  ok(axes("MoveL x=1, offset=(z=5), ") === "y,z,rz,rx,ry", "an offset's axes do not count as the position's");
+  ok(axes("MoveL Pick1, ") === "" && axes("MoveL here, offset=(z=5), ") === "", "no axes after a target");
+  ok(axes("MoveL x=1, r") === "rz,rx,ry" && at("MoveL z")[0] === "z", "axes filter by prefix");
+  ok(at("MoveL Pick1, offset=(").join() === "x,y,z,rz,rx,ry" && at("MoveL Pick1, offset=(x=1, ").join() === "y,z,rz,rx,ry", "inside offset=( only axes");
+  ok(srsCompletionsAt("MoveL Pick1, offset=", 20, data)?.items[0].snippet === "(x=${})", "offset= opens the parentheses");
+  ok(at("var $p: point = (x=1, ").join() === "y,z,rz,rx,ry" && at("var $p: list[point] = ((").join() === "x,y,z,rz,rx,ry", "point variables");
+  ok(!at("MoveL Pick1, speed=max(1, ").includes("offset"), "no settings inside a function call");
+  if (catalog) {
+    ok(axes("JumpL x=1, ") === "z" && axes("JumpL (x=1, ") === "y,z,rz,rx,ry", "a Jump's position goes in parentheses");
+    ok(srsCompletionsAt("JumpL ", 6, data)?.items.find(i => i.label === "x")?.snippet === "(x=${})", "JumpL opens the parentheses");
+    ok(at("JumpL Pick1, set=(z=3), ").includes("z"), "a Jump's lift height is still offered after set=(z=3)");
+  }
+}
+
 if (failures) { console.log(`${failures} failure(s)`); process.exit(1); }
 console.log("all srs token + completion checks passed");

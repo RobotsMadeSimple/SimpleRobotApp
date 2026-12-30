@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { AppState, Modal, Platform, ScrollView, StyleSheet, Text, TouchableOpacity, useWindowDimensions, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { AlertCircle, AlertTriangle, BookOpen, Check, Code, Loader, RotateCcw, SquarePen, WandSparkles, WifiOff } from "lucide-react-native";
+import { AlertCircle, AlertTriangle, BookOpen, Check, ChevronDown, ChevronUp, Code, Loader, RotateCcw, SquarePen, WandSparkles, WifiOff } from "lucide-react-native";
 import { Button, colors, radii, spacing } from "@/src/components/ui/kit";
 import { BottomSheet } from "@/src/components/ui/BottomSheet";
 import type {
@@ -11,14 +11,15 @@ import {
   isNotImplementedCommand, isUnsupportedCommand, robotClient,
 } from "@/src/services/RobotConnectService";
 import {
-  useCameras, useGrids, useIoDevices, useLocals, usePoints, useProgramSummaries, useStacks, useTools, useBuiltPrograms,
+  useCameras, useConveyors, useGrids, useIoDevices, useLocals, usePoints, useProgramSummaries, useStacks, useTools, useBuiltPrograms,
 } from "@/src/providers/RobotProvider";
 import { useKeyboardTop } from "@/src/platform/keyboard";
 import { CodeEditor } from "@/src/components/ui/code-editor/CodeEditor";
 import type { CodeEditorHandle } from "@/src/components/ui/code-editor/codeEditorTypes";
 import type { EditorCommand } from "@/src/components/ui/code-editor/bridge";
 import { KeyRow } from "@/src/components/ui/code-editor/KeyRow";
-import { buildSrsCompletionData, srsLineHelp, stepSnippet } from "@/src/components/ui/code-editor/srsCompletions";
+import { devicePartNames } from "@/src/components/ui/code-editor/devicePartNames";
+import { buildSrsCompletionData, srsLineHelp, stepTemplate } from "@/src/components/ui/code-editor/srsCompletions";
 import { useExpressionEnv } from "./expressions/ExpressionEnv";
 import { StepTypePicker } from "./StepTypePicker";
 import { newId } from "./stepUtils";
@@ -178,8 +179,12 @@ export function TextProgramView({
   // ── Completion data (catalog + the robot's names + expression symbols) ──
   const catalog = useStepCatalog(connected);
   const env = useExpressionEnv();
-  const points = usePoints(), tools = useTools(), locals = useLocals(), grids = useGrids(), stacks = useStacks();
+  const points = usePoints(), tools = useTools(), locals = useLocals(), grids = useGrids(), stacks = useStacks(), conveyors = useConveyors();
   const cameras = useCameras(), ioDevices = useIoDevices(), builtPrograms = useBuiltPrograms();
+  // The aux axes by name. Their state arrives with every step they take: only a changed name matters here.
+  const [auxNames, setAuxNames] = useState("[]");
+  useEffect(() => robotClient.onAuxAxis(list => setAuxNames(JSON.stringify(devicePartNames([], list).axes))), []);
+  useEffect(() => { if (connected) robotClient.getAuxState().catch(() => {}); }, [connected]);
   const [visionNames, setVisionNames] = useState<string[]>([]);
   useEffect(() => {
     if (!connected) return;
@@ -198,8 +203,11 @@ export function TextProgramView({
     routines: builtPrograms.filter(p => p.isRoutine).map(p => p.name),
     background: builtPrograms.filter(p => p.isBackground).map(p => p.name),
     vision: visionNames,
+    conveyors: conveyors.map(c => c.name),
+    ...devicePartNames(ioDevices, []),
+    axes: JSON.parse(auxNames) as string[],
   }, env?.symbols ?? null, program.variables ?? []),
-  [catalog.catalog, points, tools, locals, grids, stacks, cameras, ioDevices, builtPrograms, visionNames, env?.symbols, program.variables]);
+  [catalog.catalog, points, tools, locals, grids, stacks, cameras, ioDevices, builtPrograms, visionNames, conveyors, auxNames, env?.symbols, program.variables]);
 
   // ── Text state ──
   const [phase, setPhase] = useState<Phase>("loading");
@@ -297,9 +305,12 @@ export function TextProgramView({
   /** (Re)print the text from the document. */
   const formatFromDocument = useCallback(async (p: BuiltProgram) => {
     if (!connected) { setPhase("offline"); return; }
+    const before = textRef.current;
     try {
       const r = await robotClient.formatProgramText(p);
       if (!mounted.current) return;
+      // Typed on while it was being printed: what was typed stays, and is checked by its own timer.
+      if (initialTextRefSet.current && textRef.current !== before) return;
       lastAppliedKey.current = programKey(p);
       appliedTextRef.current = r.text;
       setAppliedText(r.text);
@@ -492,17 +503,13 @@ export function TextProgramView({
 
   const insertStep = async (type: StepType) => {
     setPickerOpen(false);
-    let template: string | null = null;
-    try {
+    let template = stepTemplate(type, completions);
+    if (!template) try {
       const step = { id: newId(), type } as ProgramStep;
       const r = await robotClient.formatProgramText({ ...programRef.current, steps: [step], variables: [] });
       const body = r.text.split("\n").filter(l => !/^\s*#!srs\b/.test(l)).join("\n").trim();
       if (body) template = textAsSnippet(body);
-    } catch { /* fall back to the catalog's syntax */ }
-    if (!template) {
-      const spec = completions.steps.find(s => s.type === type);
-      if (spec) template = stepSnippet(spec);
-    }
+    } catch { /* offline, and no catalog to go by */ }
     // After the picker has closed and handed focus back (a modal restores focus to its opener).
     if (template) setTimeout(() => editor()?.insertSnippet(template!, true), 400);
   };
@@ -630,7 +637,8 @@ export function TextProgramView({
               <ToolButton label="Format" icon={WandSparkles} iconOnly disabled={readOnly || !parseOk} onPress={format} />
               <ToolButton label="Revert" icon={RotateCcw} iconOnly disabled={!dirty} onPress={revert} />
             </View>
-            {help && <HelpStrip help={help} compact onDocs={ref => { closeFullscreen(); setTimeout(() => openStepReference(ref), 300); }} />}
+            {/* Always there, so the lines below it stay put as the cursor moves. */}
+            <HelpStrip help={help} compact onDocs={ref => { closeFullscreen(); setTimeout(() => openStepReference(ref), 300); }} />
             <View style={{ flex: 1 }}>
               {fullscreen && (
                 <CodeEditor
@@ -648,7 +656,7 @@ export function TextProgramView({
                 />
               )}
             </View>
-            <ProblemStrip problems={shownProblems} onSelect={p => fullRef.current?.jumpTo(p.line, p.col, true)} />
+            <ProblemStrip problems={shownProblems} line={cursor.line} onSelect={p => fullRef.current?.jumpTo(p.line, p.col, true)} />
             <KeyRow send={send} onInsertStep={() => setPickerOpen(true)} />
             {/* Keyboard down: keep the key row above the system navigation / home bar. */}
             {kbTop == null && Platform.OS !== "web" && <View style={{ height: insets.bottom }} />}
@@ -715,7 +723,7 @@ function StatusChip({ phase, parsing, dirty, parseOk, errors, unsupported }: {
   );
 }
 
-function ToolButton({ label, icon: Icon, onPress, disabled, primary, iconOnly }: {
+export function ToolButton({ label, icon: Icon, onPress, disabled, primary, iconOnly }: {
   label: string; icon: React.ComponentType<{ size?: number; color?: string }>; onPress: () => void;
   disabled?: boolean; primary?: boolean; iconOnly?: boolean;
 }) {
@@ -736,18 +744,19 @@ function ToolButton({ label, icon: Icon, onPress, disabled, primary, iconOnly }:
 }
 
 function HelpStrip({ help, compact, onDocs }: {
-  help: { title: string; syntax: string; description: string; ref?: string };
+  /** None on an empty line or a comment: the strip keeps its place. */
+  help: { title: string; syntax: string; description: string; ref?: string } | null;
   compact?: boolean;
   /** Open the line's instruction in the programming manual. */
   onDocs?: (ref: string) => void;
 }) {
   // Only link a keyword the bundled manual has a page for.
-  const entry = help.ref ? findRefEntry(help.ref) : undefined;
+  const entry = help?.ref ? findRefEntry(help.ref) : undefined;
   return (
     <View style={[styles.help, compact && styles.helpCompact, styles.helpRow]}>
       <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
-        <Text style={styles.helpSyntax} numberOfLines={compact ? 1 : 2}>{help.syntax}</Text>
-        {!compact && !!help.description && <Text style={styles.helpDesc} numberOfLines={2}>{help.description}</Text>}
+        <Text style={styles.helpSyntax} numberOfLines={compact ? 1 : 2}>{help?.syntax ?? " "}</Text>
+        {!compact && !!help?.description && <Text style={styles.helpDesc} numberOfLines={2}>{help.description}</Text>}
       </View>
       {entry && onDocs && (
         <TouchableOpacity onPress={() => onDocs(entry.type)} hitSlop={8} activeOpacity={0.7} style={styles.helpDocs}
@@ -760,7 +769,7 @@ function HelpStrip({ help, compact, onDocs }: {
   );
 }
 
-function ProblemList({ problems, counts, onSelect }: {
+export function ProblemList({ problems, counts, onSelect }: {
   problems: TextProblem[]; counts: { errors: number; warnings: number }; onSelect: (p: TextProblem) => void;
 }) {
   const [open, setOpen] = useState(true);
@@ -794,22 +803,36 @@ function ProblemList({ problems, counts, onSelect }: {
 }
 
 /** Full-screen editor: the first problem in one line; tap to jump, the arrow to step through them. */
-function ProblemStrip({ problems, onSelect }: { problems: TextProblem[]; onSelect: (p: TextProblem) => void }) {
-  const [i, setI] = useState(0);
+export function ProblemStrip({ problems, line, onSelect }: {
+  problems: TextProblem[];
+  /** The cursor's line: its problem is the one shown. */
+  line?: number;
+  onSelect: (p: TextProblem) => void;
+}) {
+  // Which one, chosen with "next" while the cursor was on `line`; moving to another line drops the choice.
+  const [picked, setPicked] = useState<{ i: number; line?: number }>({ i: 0 });
+  // The message shown in full; another message starts on one line again.
+  const [openMsg, setOpenMsg] = useState<string | null>(null);
   if (problems.length === 0) return null;
   const sorted = [...problems].sort((a, b) => (a.severity === b.severity ? a.line - b.line : a.severity === "error" ? -1 : 1));
-  const p = sorted[Math.min(i, sorted.length - 1)];
+  const onLine = sorted.findIndex(x => x.line === line);
+  const last = Math.min(picked.i, sorted.length - 1);
+  const i = onLine >= 0 && !(picked.line === line && sorted[last].line === line) ? onLine : last;
+  const p = sorted[i];
+  const open = openMsg === p.message;
   return (
     <View style={styles.strip}>
-      <TouchableOpacity style={styles.stripMain} onPress={() => onSelect(p)} activeOpacity={0.7} accessibilityRole="button">
+      <TouchableOpacity style={styles.stripMain} onPress={() => { setOpenMsg(open ? null : p.message); if (!open) onSelect(p); }} activeOpacity={0.7}
+        accessibilityRole="button" accessibilityState={{ expanded: open }}>
         {p.severity === "error" ? <AlertCircle size={14} color={colors.danger} /> : <AlertTriangle size={14} color={colors.warning} />}
         <Text style={styles.problemLoc}>{`${p.line}:${p.col}`}</Text>
-        <Text style={styles.problemMsg} numberOfLines={1}>{p.message}</Text>
+        <Text style={styles.problemMsg} numberOfLines={open ? undefined : 1}>{p.message}</Text>
+        {open ? <ChevronDown size={14} color={colors.textMuted} /> : <ChevronUp size={14} color={colors.textMuted} />}
       </TouchableOpacity>
       {sorted.length > 1 && (
-        <TouchableOpacity onPress={() => { const n = (i + 1) % sorted.length; setI(n); onSelect(sorted[n]); }} style={styles.stripNext}
+        <TouchableOpacity onPress={() => { const n = (i + 1) % sorted.length; setPicked({ i: n, line: sorted[n].line }); onSelect(sorted[n]); }} style={styles.stripNext}
           accessibilityRole="button" accessibilityLabel="Next problem">
-          <Text style={styles.stripNextText}>{`${Math.min(i, sorted.length - 1) + 1}/${sorted.length} ›`}</Text>
+          <Text style={styles.stripNextText}>{`${i + 1}/${sorted.length} ›`}</Text>
         </TouchableOpacity>
       )}
     </View>
@@ -864,7 +887,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: spacing.md, paddingVertical: 8, gap: 2,
     borderTopWidth: 1, borderTopColor: colors.border, backgroundColor: colors.surfaceMuted,
   },
-  helpCompact: { paddingVertical: 5, borderTopWidth: 0, borderBottomWidth: 1, borderBottomColor: colors.border },
+  helpCompact: { height: 34, paddingVertical: 5, borderTopWidth: 0, borderBottomWidth: 1, borderBottomColor: colors.border },
   helpSyntax: { fontSize: 12, color: colors.textSecondary, fontFamily: Platform.select({ ios: "Menlo", default: "monospace" }) },
   helpDesc: { fontSize: 12, color: colors.textMuted },
   helpRow: { flexDirection: "row", alignItems: "center", gap: spacing.sm },
@@ -900,3 +923,6 @@ const styles = StyleSheet.create({
   sheetActions: { flexDirection: "row", gap: spacing.sm, justifyContent: "flex-end" },
 });
 
+
+/** For the G-code editor's text view, which looks the same. */
+export { styles as textViewStyles };

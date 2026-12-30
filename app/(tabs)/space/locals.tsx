@@ -23,13 +23,6 @@ import { usePushOnce } from "@/src/hooks/usePushOnce";
 import { Grid3x3, Plus } from "lucide-react-native";
 import { StyleSheet, Text, View } from "react-native";
 import { appAlert } from "@/src/components/ui/AppAlert";
-import { Space3DToggle, SpaceList3DLayout, useRememberedFlag } from "@/src/components/space/space3d";
-import type { Cell3DOptions, Cell3DTarget } from "@/src/components/ui/cell3d/bridge";
-import { useCallback, useMemo } from "react";
-
-// The optional 3D view: every local as a triad. No saved points belong to a local, so they start
-// hidden (the Points chip shows them all).
-const VIEW3D_OPTIONS: Cell3DOptions = { points: false, locals: true, sets: false, toggles: ["locals", "points"], fit: "items" };
 
 // ── Main page ─────────────────────────────────────────────────────────────────
 
@@ -38,16 +31,6 @@ export default function LocalsPage() {
   const locals      = useLocals();
   const status      = useRobotStatus();
   const activeLocal = status.activeLocal;
-
-  // Optional live 3D (hidden by default, remembered on this device). The selected (active) local
-  // is highlighted by its stable id; tapping a local's triad opens it.
-  const [show3d, setShow3d] = useRememberedFlag("space.locals.view3d", false);
-  const activeLocalId = (status as { activeLocalId?: unknown }).activeLocalId;
-  const selected = locals.find(l => (typeof activeLocalId === "string" && activeLocalId ? l.id === activeLocalId : l.name === activeLocal)) ?? null;
-  const highlight = useMemo<Cell3DTarget | null>(() => (selected?.id ? { kind: "local", id: selected.id } : null), [selected]);
-  const onPick = useCallback((t: Cell3DTarget | null) => {
-    if (t?.kind === "local") pushOnce(`/space/local-edit?id=${encodeURIComponent(t.id)}`);
-  }, [pushOnce]);
 
   // Each local is edited on its own page, linked by the local's stable id.
   function openEdit(local: Local) {
@@ -84,9 +67,8 @@ export default function LocalsPage() {
 
   return (
     <View style={styles.container}>
-      <PageHeader title="Locals" subtitle="Local coordinate frames offset where point coordinates are measured from" right={<Space3DToggle on={show3d} onChange={setShow3d} />} />
+      <PageHeader title="Locals" subtitle="Local coordinate frames offset where point coordinates are measured from" />
 
-      <SpaceList3DLayout show={show3d} persistKey="space-locals" options={VIEW3D_OPTIONS} highlight={highlight} onPick={onPick}>
       <Screen>
         <SectionHeader
           title="Saved locals"
@@ -118,7 +100,7 @@ export default function LocalsPage() {
           <EmptyState
             icon={<Grid3x3 size={28} color={colors.textFaint} />}
             title="No locals yet"
-            subtitle="Tap below to define a coordinate system"
+            subtitle="Enter one by hand, or calibrate it by touching a few points"
           />
         )}
 
@@ -180,7 +162,6 @@ export default function LocalsPage() {
         />
 
       </Screen>
-      </SpaceList3DLayout>
     </View>
   );
 }

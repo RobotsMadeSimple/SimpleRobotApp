@@ -1,3 +1,4 @@
+import { startConnecting, stopConnecting } from "../connections/connectingTime";
 import { getSelectedRobot, setSelectedRobot, subscribeRobot } from "../connections/robotState";
 import { pickReachableEndpoint } from "./addressPick";
 import { enrichByAddress, knownEndpoints } from "./connectionStore";
@@ -5,7 +6,7 @@ import { robotDiscovery } from "./RobotDiscoveryService";
 import { AuxDeviceState, BuiltProgram, ExecuteOptions, FormatProgramTextResult, ParseProgramTextResult, ProgramTextMapEntry, StepCatalog, TextProblem, CalibrationDetectOptions, CalibrationRobotPoint, CalibrationSession, CalibrationSolveResult, CalibrationTaughtDot, CameraCalibration, CameraCodec, CameraDecoder, CameraSourceTestResult, CameraSourceType, CameraState, CameraStream, CameraTransport, DeviceState, Matrix3, PluginConfigValues, PluginContributions, PluginDetail, PluginLogPage, PluginSummary, ExpressionEvaluation, ExpressionSymbols, ProgramRevision, ValidationProblem, Grid, IoHistoryWindow, IoRecordingMeta, IoSample, Local, IoDeviceState, NeoPixelColor, Point, ProgramImageSnapshot, ProgramStatus, ProgramSummary, ProgramVariableSnapshot, RobotInfo, RobotStack, RobotStatus, SerialDeviceConfigInput, SerialDeviceState, SerialPortInfo, Tool, UsbRelayState, VisionProgram, VisionResult, createDefaultStatus } from "../models/robotModels";
 import { normalizeVisionProgram, type Pose, type Region } from "../models/visionTools";
 import { conveyorToWire, normalizeConveyor, setConveyorNames, normalizeConveyorCalibration, normalizeConveyorSample, normalizeConveyorStatus, wireList } from "../models/conveyors";
-import type { Conveyor, ConveyorCalibration, ConveyorSample, ConveyorStatus } from "../models/robotModels";
+import type { Conveyor, ConveyorCalibration, ConveyorSample, ConveyorStatus, GcodeAxisFields, GcodeCheck, GcodeZeroFields } from "../models/robotModels";
 type MessageHandler<T = any>  = (data: T) => void;
 type StatusListener           = (status: RobotStatus)                    => void;
 type PointsListener           = (points: Point[])                        => void;
@@ -128,6 +129,7 @@ export class RobotConnectService {
     if (persisted) {
       this.url = this.statusUrl = `ws://${persisted.ipAddress}:${persisted.port}/control`;
       this.reconnect = true;
+      startConnecting();
       this.connect();
     }
   }
@@ -151,6 +153,7 @@ export class RobotConnectService {
     this.reconnect = true;
 
     // Start connecting to the new address
+    startConnecting();
     this.connect();
   }
 
@@ -213,6 +216,7 @@ export class RobotConnectService {
       this.connecting = false;
       this.reconnectFailures = 0;
       console.log("[RobotWS] Connected");
+      stopConnecting();
       this.emitStatus({ connected: true });
       this.startStatusPolling();
       // Eagerly load all repositories on connect so initial data is available
@@ -253,6 +257,7 @@ export class RobotConnectService {
       // place the actual cause (refused, unreachable, ...) is visible.
       const reason = event?.reason;
       console.log("[RobotWS] Disconnected from", this.url, reason ? `— ${reason}` : "");
+      if (this.connected) startConnecting(); // it dropped; a failed retry keeps the time running
       this.emitStatus({ connected: false });
 
       this.cleanup();
@@ -957,6 +962,13 @@ export class RobotConnectService {
 
   public getStatus() {
     return this.sendCommand("GetStatus");
+  }
+
+  /** Where the robot is, as a program sees it (in the active local frame); null when not connected. */
+  public programPosition(): { x: number; y: number; z: number; rx: number; ry: number; rz: number } | null {
+    const s = this.status;
+    if (!s.connected) return null;
+    return { x: s.localX, y: s.localY, z: s.localZ, rx: s.rx, ry: s.ry, rz: s.localRZ };
   }
 
   public getRobotInfo() {
@@ -1970,6 +1982,20 @@ export class RobotConnectService {
     cncXHomingDirection: number;
     cncYHomingDirection: number;
     cncZHomingDirection: number;
+    gcodeSpindleOutputType: string;
+    gcodeSpindleOutputPin: number;
+    gcodeCoolantOutputType: string;
+    gcodeCoolantOutputPin: number;
+    joint4Separate?: boolean;
+    gcodeAxisDeviceId?: string;
+    gcodeAxisIndex?: number;
+    gcodeAxisMaxSpeed?: number;
+    gcodeAxisAccel?: number;
+    gcodeRapidSpeed: number;
+    gcodeDefaultFeed: number;
+    gcodeArcToleranceMm: number;
+    gcodeStreamTcpPort: number;
+    gcodeStreamTcpEnabled: boolean;
     jointLimitsEnabled: boolean;
     joint1Min: number | null;
     joint1Max: number | null;
@@ -2036,6 +2062,22 @@ export class RobotConnectService {
     cncXHomingDirection?: number;
     cncYHomingDirection?: number;
     cncZHomingDirection?: number;
+    gcodeSpindleOutputType?: string;
+    gcodeSpindleOutputPin?: number;
+    gcodeCoolantOutputType?: string;
+    gcodeCoolantOutputPin?: number;
+    /** Joint 4 turns a table instead of the tool. */
+    joint4Separate?: boolean;
+    /** The auxiliary axis A turns in G-code; "" = the robot. */
+    gcodeAxisDeviceId?: string;
+    gcodeAxisIndex?: number;
+    gcodeAxisMaxSpeed?: number;
+    gcodeAxisAccel?: number;
+    gcodeRapidSpeed?: number;
+    gcodeDefaultFeed?: number;
+    gcodeArcToleranceMm?: number;
+    gcodeStreamTcpPort?: number;
+    gcodeStreamTcpEnabled?: boolean;
     jointLimitsEnabled?: boolean;
     joint1Min?: number | null;
     joint1Max?: number | null;
@@ -2415,6 +2457,12 @@ export class RobotConnectService {
 
   // ── Vision programs ────────────────────────────────────────────────────────
 
+  /** How many vision programs there are, without their images and settings (which run to megabytes). */
+  public async getVisionProgramCount(): Promise<number> {
+    const data: any = await this.sendCommand('GetVisionPrograms', { summary: true });
+    try { return JSON.parse(data?.programs ?? '[]').length; } catch { return 0; }
+  }
+
   public async getVisionPrograms(): Promise<{ programs: VisionProgram[]; runningIds: string[] }> {
     const data: any = await this.sendCommand('GetVisionPrograms');
     let programs: VisionProgram[] = [];
@@ -2591,6 +2639,53 @@ export class RobotConnectService {
   public dxfFileUrl(name: string): string | null {
     const base = this.httpBaseUrl();
     return base ? `${base}/dxf/${encodeURIComponent(name)}` : null;
+  }
+
+  // ── G-code files + streaming ────────────────────────────────────────────────
+
+  public async listGcodeFiles(): Promise<string[]> {
+    const base = this.httpBaseUrl();
+    if (!base) throw new Error('Not connected');
+    const res = await fetch(`${base}/gcode`);
+    if (!res.ok) throw new Error(`listGcodeFiles: ${res.status}`);
+    return res.json();
+  }
+
+  public async uploadGcodeFile(name: string, content: string): Promise<void> {
+    const base = this.httpBaseUrl();
+    if (!base) throw new Error('Not connected');
+    const res = await fetch(`${base}/gcode?name=${encodeURIComponent(name)}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'text/plain' },
+      body: content,
+    });
+    if (!res.ok) throw new Error(`uploadGcodeFile: ${res.status}`);
+  }
+
+  public async getGcodeFile(name: string): Promise<string> {
+    const base = this.httpBaseUrl();
+    if (!base) throw new Error('Not connected');
+    const res = await fetch(`${base}/gcode/${encodeURIComponent(name)}`);
+    if (!res.ok) throw new Error(`getGcodeFile: ${res.status}`);
+    return res.text();
+  }
+
+  public async deleteGcodeFile(name: string): Promise<void> {
+    const base = this.httpBaseUrl();
+    if (!base) throw new Error('Not connected');
+    const res = await fetch(`${base}/gcode/${encodeURIComponent(name)}`, { method: 'DELETE' });
+    if (!res.ok) throw new Error(`deleteGcodeFile: ${res.status}`);
+  }
+
+  /** WebSocket URL for the G-code stream — send lines as text, receive ok/error lines. */
+  public gcodeStreamWsUrl(): string | null {
+    if (!this.url) return null;
+    return this.url.replace(/\/control$/, '') + '/gcode/stream';
+  }
+
+  /** Reads G-code without moving anything: a stored file (`name`) or text still being written. */
+  public checkGcode(source: { name?: string; text?: string; /** Also answer the path in 3D. */ path?: boolean } & GcodeZeroFields & GcodeAxisFields): Promise<GcodeCheck> {
+    return this.sendCommand('ValidateGcodeFile', source) as any;
   }
 
   // ── Plugins (docs/plugins.md §7, §9) ───────────────────────────────────────

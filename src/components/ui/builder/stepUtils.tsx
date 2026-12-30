@@ -9,6 +9,7 @@ import {
   CornerUpLeft,
   Clock,
   Cpu,
+  FileCode,
   Brackets,
   Cylinder,
   Gauge,
@@ -50,7 +51,6 @@ import {
   ShieldCheck,
   MapPin,
   Percent,
-  List,
   MessageCircleQuestionMark,
   Spline,
   Rotate3d,
@@ -61,7 +61,7 @@ import {
   Terminal,
 } from "lucide-react-native";
 import React from "react";
-import { ConditionGroup, FieldSpec, Grid, Point, ProgramStep, RobotStack, StepType, THREAD_PRESETS } from "@/src/models/robotModels";
+import { ConditionGroup, FieldSpec, Grid, POINT_AXES, Point, ProgramStep, ProgramVariable, RobotStack, StepType, THREAD_PRESETS } from "@/src/models/robotModels";
 import { accents, colors } from "@/src/components/ui/kit";
 import { findPluginStep, pluginDisplayName } from "./usePluginContributions";
 import { outputsSummary, paramsSummary } from "./pluginSteps";
@@ -69,6 +69,7 @@ import { mapStepTree } from "@/src/models/stepTree";
 import { conveyorLabel } from "@/src/models/conveyors";
 import { blockBodyFrames, type ScopeFrame } from "./scopeFrames";
 import { stepSpecFor } from "./useStepCatalog";
+import { savePositionSummary } from "./savePosition";
 
 // ── ID generation ──────────────────────────────────────────────────────────────
 
@@ -104,7 +105,18 @@ export function movePointName(step: ProgramStep, points: Point[] | undefined, em
     }
     return step.pointName;
   }
-  return emptyLabel;
+  return typedPosition(step) ?? emptyLabel;
+}
+
+/** "x 100, y 100, z 100" for a move with no target and fixed axes (`MoveL x=100, …`); else null. */
+export function typedPosition(step: ProgramStep): string | null {
+  if (step.pointId || step.pointName || step.pointNameExpr || step.varPointName || step.gridPoint || step.stackPoint) return null;
+  const parts = POINT_AXES.flatMap(a => {
+    const key = `override${a.toUpperCase()}`;
+    const v = step.expressions?.[key] ?? (step as unknown as Record<string, unknown>)[key];
+    return v == null || v === "" ? [] : [`${a} ${v}`];
+  });
+  return parts.length > 0 ? parts.join(", ") : null;
 }
 
 /**
@@ -145,7 +157,7 @@ export function stepLabel(step: ProgramStep, points?: Point[]): string {
       const suffix = [
         hasToolOff  ? "toolOffset" : null,
         hasOffset   ? "offset"     : null,
-        hasOverride ? "override"   : null,
+        hasOverride && !typedPosition(step) ? "override" : null,
         moveStopTag(step),
       ].filter(Boolean).join("  ");
       const base = step.gridPoint
@@ -173,9 +185,9 @@ export function stepLabel(step: ProgramStep, points?: Point[]): string {
     case "ReadLoadCell":
       return `Read Load Cell  →  $${step.variableName ?? "?"}${step.loadCellUnit ? `  (${step.loadCellUnit})` : ""}`;
     case "StartRecording":
-      return `Start Recording${step.loadCellPin != null ? `  (Pin ${step.loadCellPin})` : ""}  →  $${step.recordVariableName ?? "?"}`;
+      return `Start Recording${step.recordValueExpr ? `  ${step.recordValueExpr}` : step.loadCellPin != null ? `  (Pin ${step.loadCellPin})` : ""}  →  $${step.recordVariableName ?? "?"}`;
     case "StopRecording":
-      return `Stop Recording${step.loadCellPin != null ? `  (Pin ${step.loadCellPin})` : ""}`;
+      return `Stop Recording${step.loadCellPin != null ? `  (Pin ${step.loadCellPin})` : step.recordVariableName ? `  $${step.recordVariableName}` : ""}`;
     case "ExportData":
       return `Export ${(step.exportFormat ?? "csv").toUpperCase()}  →  ${step.exportPath ?? "?"}`;
     case "Wait": {
@@ -295,6 +307,8 @@ export function stepLabel(step: ProgramStep, points?: Point[]): string {
         : `Stopwatch ${step.stopwatchAction ?? "?"}`;
     case "CncProgram":
       return step.cncDxfFile ?? "(no DXF selected)";
+    case "GcodeProgram":
+      return step.gcodeFile ? `G-code: ${step.gcodeFile}` : step.gcodeText?.trim() ? "G-code" : "G-code (no file selected)";
     case "HttpRequest": {
       const host = step.jsonUrl ? (() => { try { return new URL(step.jsonUrl).host; } catch { return step.jsonUrl; } })() : "no URL";
       const mode = step.jsonWaitForResponse === false ? "fire & continue" : "wait";
@@ -337,7 +351,7 @@ export function stepLabel(step: ProgramStep, points?: Point[]): string {
     case "SetSpeedFactor":
       return `Speed Factor  →  ${step.expressions?.speedFactor ?? `${step.speedFactor ?? 100} %`}`;
     case "SavePosition":
-      return step.savePositionTo === "point"
+      return step.savePositionTo === "point" || !step.variableName
         ? `Save Position  →  ${movePointName(step, points, "?")}`
         : `Save Position  →  ${step.variableName ? `$${step.variableName}` : "?"}`;
     case "MoveC":
@@ -401,6 +415,7 @@ export function StepIcon({ type, size = 16, color = colors.textMuted }: { type: 
     case "StopwatchControl":   return <Timer         size={size} color={color} />;
     case "ThreadMove":         return <RotateCw      size={size} color={color} />;
     case "CncProgram":         return <Cpu           size={size} color={color} />;
+    case "GcodeProgram":       return <FileCode      size={size} color={color} />;
     case "HttpRequest":       return <Globe         size={size} color={color} />;
     case "CaptureImage":       return <Camera        size={size} color={color} />;
     case "HttpReceive":        return <Inbox         size={size} color={color} />;
@@ -415,7 +430,7 @@ export function StepIcon({ type, size = 16, color = colors.textMuted }: { type: 
     case "Try":                return <ShieldCheck   size={size} color={color} />;
     case "SavePosition":       return <MapPin        size={size} color={color} />;
     case "SetSpeedFactor":     return <Percent       size={size} color={color} />;
-    case "ListOp":             return <List          size={size} color={color} />;
+    case "ListOp":             return <Hash          size={size} color={color} />;
     case "Prompt":             return <MessageCircleQuestionMark size={size} color={color} />;
     case "MoveC":              return <Spline        size={size} color={color} />;
     case "MoveJoints":         return <Rotate3d      size={size} color={color} />;
@@ -474,6 +489,7 @@ export const STEP_THEME: Record<string, { accent: string; iconBg: string; iconCo
   StopwatchControl: { accent: "#0891b2", iconBg: "#e0f2fe", iconColor: "#0891b2", label: "Stopwatch"          },
   ThreadMove:       { accent: "#2563eb", iconBg: "#dbeafe", iconColor: "#2563eb", label: "Thread Move"        },
   CncProgram:       { accent: "#7c3aed", iconBg: "#ede9fe", iconColor: "#7c3aed", label: "CNC Program"         },
+  GcodeProgram:     { accent: "#7c3aed", iconBg: "#ede9fe", iconColor: "#7c3aed", label: "G-code Program"     },
   HttpRequest:     { accent: "#0f766e", iconBg: "#ccfbf1", iconColor: "#0f766e", label: "HTTP Request"        },
   CaptureImage:     { accent: "#0891b2", iconBg: "#e0f2fe", iconColor: "#0891b2", label: "Capture Image"       },
   HttpReceive:      { accent: "#0f766e", iconBg: "#ccfbf1", iconColor: "#0f766e", label: "HTTP Receive"        },
@@ -490,7 +506,8 @@ export const STEP_THEME: Record<string, { accent: string; iconBg: string; iconCo
   Try:              { accent: "#0891b2", iconBg: "#e0f2fe", iconColor: "#0891b2", label: "Try"                 },
   SavePosition:     { accent: "#2563eb", iconBg: "#dbeafe", iconColor: "#2563eb", label: "Save Position"       },
   SetSpeedFactor:   { accent: "#0284c7", iconBg: "#e0f2fe", iconColor: "#0284c7", label: "Set Speed Factor"    },
-  ListOp:           { accent: "#7c3aed", iconBg: "#ede9fe", iconColor: "#7c3aed", label: "List"                },
+  // The same block as Set Variable, once its variable is a list.
+  ListOp:           { accent: "#7c3aed", iconBg: "#ede9fe", iconColor: "#7c3aed", label: "Set Variable"        },
   Prompt:           { accent: "#0f766e", iconBg: "#ccfbf1", iconColor: "#0f766e", label: "Prompt"              },
   MoveC:            { accent: "#2563eb", iconBg: "#dbeafe", iconColor: "#2563eb", label: "Move Arc"            },
   MoveJoints:       { accent: "#2563eb", iconBg: "#dbeafe", iconColor: "#2563eb", label: "Move to Joints"      },
@@ -531,7 +548,7 @@ export function fmtMoveModifiers(step: ProgramStep): string[] {
   return [
     fmt('ToolOffset', 'toolOffset'),
     fmt('Offset',     'offset'),
-    fmt('Override',   'override'),
+    typedPosition(step) ? null : fmt('Override', 'override'),
   ].filter(Boolean) as string[];
 }
 
@@ -624,7 +641,7 @@ export function conditionGroupText(group: ConditionGroup | undefined): string {
 
 // ── Step detail ───────────────────────────────────────────────────────────────
 
-export function stepDetail(step: ProgramStep, grids?: Grid[], stacks?: RobotStack[], points?: Point[]): string | null {
+export function stepDetail(step: ProgramStep, grids?: Grid[], stacks?: RobotStack[], points?: Point[], variables?: ProgramVariable[]): string | null {
   switch (step.type) {
     case "MoveL":
     case "MoveJ": {
@@ -691,9 +708,11 @@ export function stepDetail(step: ProgramStep, grids?: Grid[], stacks?: RobotStac
     case "ReadLoadCell":
       return `Read Load Cell  →  $${step.variableName ?? "?"}${step.loadCellUnit ? `\nunit: ${step.loadCellUnit}` : ""}`;
     case "StartRecording":
-      return `Start Recording  →  $${step.recordVariableName ?? "?"}${step.loadCellPin != null ? `\nPin ${step.loadCellPin}` : ""}`;
+      return `Start Recording  →  $${step.recordVariableName ?? "?"}${step.recordValueExpr
+        ? `\n${step.recordValueExpr}  every ${step.expressions?.recordIntervalMs ?? step.recordIntervalMs ?? 100} ms`
+        : step.loadCellPin != null ? `\nPin ${step.loadCellPin}` : ""}`;
     case "StopRecording":
-      return `Stop Recording${step.loadCellPin != null ? `\nPin ${step.loadCellPin}` : ""}`;
+      return `Stop Recording${step.loadCellPin != null ? `\nPin ${step.loadCellPin}` : step.recordVariableName ? `\n$${step.recordVariableName}` : "\nEvery recording"}`;
     case "ExportData": {
       const lines = [`Export ${(step.exportFormat ?? "csv").toUpperCase()}  →  ${step.exportPath ?? "?"}`];
       const n = (step.exportColumns ?? []).length;
@@ -932,6 +951,15 @@ export function stepDetail(step: ProgramStep, grids?: Grid[], stacks?: RobotStac
       if (step.cncSafeZ != null) parts.push(`safe Z ${step.cncSafeZ} mm`);
       return parts.join('  ·  ');
     }
+    case "GcodeProgram": {
+      const zero = step.gcodeZero === "current" ? "zero where the tool is"
+        : step.gcodeZero === "robot" ? "robot zero"
+        : step.localName ? `zero at ${step.localName}` : "zero at the active local frame";
+      const axis = step.gcodeAxis === "tool" ? " · A turns the tool" : step.gcodeAxis === "joint4" ? " · A is joint 4" : step.gcodeAxis === "aux" ? " · A is an auxiliary axis" : "";
+      if (step.gcodeFile || !step.gcodeText) return zero + axis;
+      const lines = step.gcodeText.split("\n").filter(l => l.trim() !== "").length;
+      return `${lines} line${lines !== 1 ? "s" : ""} · ${zero}${axis}`;
+    }
     case "HttpRequest": {
       const lines: string[] = [];
       if (step.jsonUrl) lines.push(step.jsonUrl);
@@ -1027,8 +1055,24 @@ export function stepDetail(step: ProgramStep, grids?: Grid[], stacks?: RobotStac
       if (extra.length) lines.push(extra.join("  ·  "));
       return lines.join("\n");
     }
+    case "SavePosition":
+      return savePositionSummary(step, movePointName(step, points, "no point chosen"));
     case "Note":
       return step.comment ?? null;
+    case "ListOp": {
+      if (step.listValueExpr && !Object.keys(step.listFields ?? {}).length) {
+        const list = `$${step.variableName ?? "?"}`, at = step.expressions?.listIndex ?? step.listIndex ?? 0;
+        if (step.listAction === "append") return `${list}.append(${step.listValueExpr})`;
+        if (step.listAction === "insert") return `${list}.insert(${at}, ${step.listValueExpr})`;
+        if (step.listAction === "set")    return `${list}[${at}] = ${step.listValueExpr}`;
+      }
+      const fields = Object.entries(step.listFields ?? {}).map(([k, v]) => `${k} ${v}`).join(", ");
+      if (step.listAction !== "set" || !fields) return catalogSummary(step, points);
+      // `$pick = (x=260, y=0)` sets a point variable; on a list the element is named.
+      const isPoint = variables?.some(v => v.isPoint && v.name === step.variableName);
+      const element = isPoint ? "" : `[${step.expressions?.listIndex ?? step.listIndex ?? 0}]`;
+      return `$${step.variableName ?? "?"}${element} = ${fields}`;
+    }
     default:
       return catalogSummary(step, points);
   }
@@ -1066,8 +1110,8 @@ export const STEP_TYPES: { type: StepType; label: string; desc: string }[] = [
   { type: "SetOutput",    label: "Set Output",    desc: "Turn a digital output ON or OFF" },
   { type: "Tare",         label: "Tare Load Cell", desc: "Zero a load cell (set its current reading to 0)" },
   { type: "ReadLoadCell", label: "Read Load Cell", desc: "Read a load cell's weight into a variable" },
-  { type: "StartRecording", label: "Start Recording", desc: "Record a load cell into a list variable" },
-  { type: "StopRecording", label: "Stop Recording", desc: "Stop recording and store the captured samples into its list variable" },
+  { type: "StartRecording", label: "Start Recording", desc: "Add a value to a list at an interval, while the program goes on" },
+  { type: "StopRecording", label: "Stop Recording", desc: "Stop a recording" },
   { type: "ExportData", label: "Export Data", desc: "Write variables to a CSV or JSON file (configurable columns; $variable / $time_ms in the path)" },
   { type: "Wait",         label: "Wait",          desc: "Pause execution for a set duration" },
   { type: "Loop",         label: "Loop",          desc: "Repeat a block of steps N times" },
@@ -1076,7 +1120,7 @@ export const STEP_TYPES: { type: StepType; label: string; desc: string }[] = [
   { type: "SetSpeedL",    label: "Set Speed (Linear)", desc: "Update the linear move speed, accel and decel" },
   { type: "SetSpeedJ",    label: "Set Speed (Joint)",  desc: "Update the joint move speed, accel and decel" },
   { type: "SetBlendRadius", label: "Set Blend Radius", desc: "Set the default corner blend radius for subsequent blended MoveL steps" },
-  { type: "SetVariable",  label: "Set Variable",       desc: "Assign a new value or expression to a program variable" },
+  { type: "SetVariable",  label: "Set Variable",       desc: "Set a variable, or append, insert, sort or clear a list" },
   { type: "PauseProgram", label: "Pause Program",      desc: "Stop the program — operator can Continue or Exit from the monitor" },
   { type: "Label",        label: "Label",              desc: "Mark a named point in the program that GoToLabel can jump back to" },
   { type: "GoToLabel",    label: "Go To Label",        desc: "Jump to a Label anywhere in the program (forward, backward, or across scopes)" },
@@ -1105,6 +1149,7 @@ export const STEP_TYPES: { type: StepType; label: string; desc: string }[] = [
   { type: "StopwatchControl", label: "Stopwatch",             desc: "Start, stop, or reset a stopwatch variable — value holds elapsed milliseconds" },
   { type: "SaveImage",        label: "Save Image",             desc: "Capture a camera snapshot and save to a file path — supports $variable interpolation including $time_ms" },
   { type: "CncProgram",      label: "CNC Program",            desc: "Generate a toolpath from a DXF or SVG file — thread selected holes, or follow contours as continuous blended moves" },
+  { type: "GcodeProgram",    label: "G-code Program",         desc: "Run a G-code file, or a few lines typed into the step, with its zero where you choose" },
   { type: "HttpRequest",   label: "HTTP Request",           desc: "POST a JSON payload to a server and optionally load values from the response back into program variables" },
   { type: "CaptureImage",   label: "Capture Image",          desc: "Grab the current camera frame and store it as a base64 image in a program variable — use with HTTP Request to send it to a server" },
   { type: "HttpReceive",    label: "HTTP Receive",           desc: "Wait for an incoming HTTP POST to a named webhook endpoint — other robots or servers can trigger this step by POSTing to /webhook/{name}" },
@@ -1112,7 +1157,7 @@ export const STEP_TYPES: { type: StepType; label: string; desc: string }[] = [
   // Program editor v2 (labels/descriptions mirror the controller's step catalog)
   { type: "MoveC",          label: "Move Arc",               desc: "Move along a circular arc through a via point to the end target" },
   { type: "MoveJoints",     label: "Move to Joints",         desc: "Move to explicit joint values by joint interpolation (no Cartesian target)" },
-  { type: "SavePosition",   label: "Save Position",          desc: "Store the current position (or joint values) in a list or a saved point" },
+  { type: "SavePosition",   label: "Save Position",          desc: "Save the robot's current position to a saved point" },
   { type: "SetSpeedFactor", label: "Set Speed Factor",       desc: "Scale this program's move speeds by a percentage" },
   { type: "Switch",         label: "Switch",                 desc: "Run the case whose value equals an expression" },
   { type: "LoopControl",    label: "Break / Next",           desc: "Leave the enclosing loop, or skip to its next iteration" },
@@ -1121,14 +1166,14 @@ export const STEP_TYPES: { type: StepType; label: string; desc: string }[] = [
   { type: "Return",         label: "Return",                 desc: "Leave the routine (or end the program)" },
   { type: "EndProgram",     label: "End Program",            desc: "Finish the program now, from anywhere" },
   { type: "Note",           label: "Note",                   desc: "A note or section header — not executed" },
-  { type: "ListOp",         label: "List",                   desc: "Append, insert, remove, set, sort or copy list elements" },
+  { type: "ListOp",         label: "Set Variable",                 desc: "Append, insert, remove, set, sort or copy list elements" },
   { type: "Prompt",         label: "Prompt",                 desc: "Ask the operator: show a message with buttons and an optional input" },
 ];
 
 export const STEP_TYPE_MAP = Object.fromEntries(STEP_TYPES.map(s => [s.type, s])) as Record<string, typeof STEP_TYPES[0]>;
 
 export const BACKGROUND_RESTRICTED: Set<StepType> = new Set([
-  "MoveL", "MoveJ", "JumpL", "JumpJ", "ThreadMove", "CncProgram", "MoveC", "MoveJoints",
+  "MoveL", "MoveJ", "JumpL", "JumpJ", "ThreadMove", "CncProgram", "GcodeProgram", "MoveC", "MoveJoints",
   "SetTool", "SetSpeedL", "SetSpeedJ", "SetSpeedFactor", "SetLocal", "ClearLocal", "RunHoming", "SetJointPosition",
   "ConveyorTrack", "ConveyorEndTracking",
 ]);
@@ -1166,7 +1211,7 @@ export const STEP_CATEGORIES: StepCategory[] = [
     key: "motion", label: "Motion", icon: Move3d,
     desc: "Send the robot somewhere — points, jumps, threads and homing.",
     color: colors.accent, soft: colors.accentSoft,
-    types: ["MoveL", "MoveJ", "MoveJoints", "JumpL", "JumpJ", "MoveC", "ThreadMove", "RunHoming", "SetJointPosition", "CncProgram", "SavePosition"],
+    types: ["MoveL", "MoveJ", "MoveJoints", "JumpL", "JumpJ", "MoveC", "ThreadMove", "RunHoming", "SetJointPosition", "CncProgram", "GcodeProgram", "SavePosition"],
   },
   {
     key: "motionSettings", label: "Motion Settings", icon: SlidersHorizontal,
@@ -1223,6 +1268,11 @@ export const PLUGIN_CATEGORY: StepCategory = {
   color: colors.surfaceDark, soft: colors.background,
   types: ["Plugin"],
 };
+
+/** What the step picker offers: a List step is made with Set Variable, by choosing a list. */
+const NOT_OFFERED = new Set<StepType>(["ListOp"]);
+export const PICKER_CATEGORIES: StepCategory[] = STEP_CATEGORIES.map(c => ({ ...c, types: c.types.filter(t => !NOT_OFFERED.has(t)) }));
+export const PICKER_STEP_TYPES = STEP_TYPES.filter(s => !NOT_OFFERED.has(s.type));
 
 /** The category a step type belongs to (undefined only for Unknown steps). */
 export const STEP_CATEGORY_OF: Partial<Record<StepType, StepCategory>> =
@@ -1302,7 +1352,7 @@ function builtInDefaults(type: StepType): Partial<ProgramStep> {
     case "RaiseError":     return { errorMessage: "" };
     case "Switch":         return { switchExpr: "", switchCases: [{ id: newId(), values: ["1"], steps: [] }] };
     case "Try":            return { trySteps: [], catchSteps: [], tryRetries: 0 };
-    case "SavePosition":   return { savePositionTo: "variable", savePositionMode: "replace" };
+    case "SavePosition":   return { savePositionTo: "point" };
     case "SetSpeedFactor": return { speedFactor: 100 };
     case "ListOp":         return { listAction: "append" };
     case "Prompt":         return { promptMessage: "", promptButtons: ["OK"], promptInput: "none" };

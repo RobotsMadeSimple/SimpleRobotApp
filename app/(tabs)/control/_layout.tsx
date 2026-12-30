@@ -8,6 +8,7 @@ export default function ControlLayout() {
         options={{ headerShown: false }}
       />
       <Stack.Screen name="jog" options={{ headerShown: false }} />
+      <Stack.Screen name="gamepad" options={{ headerShown: false }} />
     </Stack>
   );
 }

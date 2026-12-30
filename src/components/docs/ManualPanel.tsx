@@ -7,7 +7,7 @@ import { useState } from "react";
 import { Linking, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 
 import { colors, spacing, type } from "@/src/components/ui/kit";
-import { DocTarget, chapterMeta } from "@/src/docs/manual";
+import { DocTarget, MANUALS, chapterMeta, findRefEntry } from "@/src/docs/manual";
 import { useStepReference } from "@/src/docs/useStepReference";
 import { ManualChapterView } from "./ManualChapterView";
 import { ManualContentsView } from "./ManualContentsView";
@@ -33,9 +33,10 @@ function StepPage({ k, onNavigate }: { k: string; onNavigate: (t: DocTarget) => 
 
 function titleOf(t: DocTarget): string {
   switch (t.kind) {
-    case "step": return t.key;
+    case "step": return findRefEntry(t.key)?.name ?? t.key;
     case "chapter": return chapterMeta(t.id)?.title ?? "Chapter";
-    default: return "Programming Manual";
+    case "contents": return MANUALS[t.manual ?? "program"].title;
+    default: return "";
   }
 }
 
@@ -79,7 +80,7 @@ export function ManualPanel({ initial, onClose, closeLabel = "Back to the step",
         )}
         {cur.kind === "contents" && (
           <ScrollView key={`t-${stack.length}`} style={{ flex: 1 }} contentContainerStyle={styles.pad} keyboardShouldPersistTaps="handled">
-            <ManualContentsView onNavigate={push} />
+            <ManualContentsView manual={cur.manual} onNavigate={push} />
           </ScrollView>
         )}
       </View>

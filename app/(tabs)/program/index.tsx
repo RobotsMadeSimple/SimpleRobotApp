@@ -1,3 +1,4 @@
+import { AfterPaint } from "@/src/components/ui/AfterPaint";
 import { usePaneLayout } from "@/src/components/ui/responsive";
 import { SpeedOverrideModal } from "@/src/components/ui/SpeedOverrideModal";
 import { ProgramStatus, ProgramSummary } from "@/src/models/robotModels";
@@ -249,8 +250,8 @@ export default function ProgramScreen() {
 
   useFocusEffect(
     useCallback(() => {
-      robotClient.getVisionPrograms()
-        .then(({ programs }) => setVisionCount(programs.length))
+      robotClient.getVisionProgramCount()
+        .then(setVisionCount)
         .catch(() => {});
     }, [])
   );
@@ -446,6 +447,7 @@ export default function ProgramScreen() {
     <View style={{ flex: 1, backgroundColor: colors.background }}>
       <PageHeader title="Program" subtitle="Build, run, and monitor robot programs" />
       <Screen>
+        <AfterPaint>
         {statRow}
         {twoCol ? (
           // Desktop: the running program on the left, the page selectors on the right.
@@ -459,6 +461,7 @@ export default function ProgramScreen() {
             {navSection}
           </>
         )}
+        </AfterPaint>
       </Screen>
 
       <SpeedOverrideModal

@@ -12,6 +12,7 @@ export default function SpaceLayout() {
       <Stack.Screen name="local-edit" options={{ headerShown: false }} />
       <Stack.Screen name="grids"      options={{ headerShown: false }} />
       <Stack.Screen name="grid-edit"  options={{ headerShown: false }} />
+      <Stack.Screen name="local-teach" options={{ headerShown: false }} />
       <Stack.Screen name="grid-teach" options={{ headerShown: false }} />
       <Stack.Screen name="stacks"     options={{ headerShown: false }} />
       <Stack.Screen name="stack-edit" options={{ headerShown: false }} />

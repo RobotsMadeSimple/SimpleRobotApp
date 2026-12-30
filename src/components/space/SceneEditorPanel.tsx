@@ -4,11 +4,16 @@ import { Alert, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 
 
 import type { Cell3DObjectSel } from "@/src/components/ui/cell3d/bridge";
 import type { Cell3DOverride } from "@/src/components/ui/cell3d/cell3dViewTypes";
-import type { CellFixture, CellShape, CellTool, CellTransform } from "@/src/components/ui/cell3d/cellTypes";
+import type { CellFixture, CellTool, CellTransform, RGB } from "@/src/components/ui/cell3d/cellTypes";
+import {
+  auxField, buildModel, JOINT4_FIELD, modelOf, newModel, PART_MODELS, platformOf, PROP_MODELS, SCENE_MODELS,
+  type SceneModel, type SceneModelType, type TurnDrive, turnDriveOf, withModel,
+} from "@/src/components/ui/cell3d/sceneModels";
+import { BottomSheet } from "@/src/components/ui/BottomSheet";
 import { ActionButton } from "@/src/components/ui/ActionButton";
 import { DeleteIconButton } from "@/src/components/ui/DeleteIconButton";
 import { Button, Card, colors, IconTile, InfoTip, Input, radii, SegmentedControl, shadows, spacing, StatusPill, type as typo } from "@/src/components/ui/kit";
-import { useConnected } from "@/src/providers/RobotProvider";
+import { useConnected, useRobotStatusValue } from "@/src/providers/RobotProvider";
 import { robotClient } from "@/src/services/RobotConnectService";
 
 /**
@@ -30,11 +35,22 @@ const round1 = (v: number) => Math.round(v * 10) / 10;
 const clone = <T,>(v: T): T => JSON.parse(JSON.stringify(v));
 const workKey = (t: CellTool[], f: CellFixture[], p: CellFixture[]) => JSON.stringify({ t, f, p });
 
-// A fresh placeholder prop/part: a small primitive box the user then positions. No mesh file is
-// needed (shapes draw without one), so it round-trips through UpdateCell which rejects new meshes.
-function newBox(id: string, name: string, color: [number, number, number]): CellFixture {
-  const shape: CellShape = { type: "box", min: [-20, -20, 0], max: [20, 20, 40], color };
-  return { id, name, shapes: [shape], transform: { x: 0, y: -300, z: 0 } };
+const PROP_COLOR: RGB = [150, 155, 162], PART_COLOR: RGB = [120, 160, 220];
+// A fresh prop / part the user then sizes and positions. Built from shapes, so no mesh file is
+// needed and it round-trips through UpdateCell, which rejects new meshes.
+function newItem(id: string, type: SceneModelType, color: RGB): CellFixture {
+  const model = newModel(type);
+  return { id, name: SCENE_MODELS[type].label, model, ...buildModel(model, color), transform: { x: 0, y: -300, z: 0 } };
+}
+
+/** What can turn a rotary table: joint 4 when it is an axis of its own, and the rotary aux axes. */
+function useTurnAxes(connected: boolean): { field: string; label: string }[] {
+  const joint4 = useRobotStatusValue(s => !!s.joint4Separate);
+  const [axes, setAxes] = useState("[]"); // as JSON: the state arrives with every step an axis takes
+  useEffect(() => robotClient.onAuxAxis(list => setAxes(JSON.stringify(list.flatMap(d => d.axes.filter(a => a.axisType === "Rotary")
+    .map(a => ({ field: auxField(d.deviceId, a.axisIndex), label: a.name || `${d.deviceName} axis ${a.axisIndex}` })))))), []);
+  useEffect(() => { if (connected) robotClient.getAuxState().catch(() => {}); }, [connected]);
+  return useMemo(() => [...(joint4 ? [{ field: JOINT4_FIELD, label: "Joint 4" }] : []), ...JSON.parse(axes)], [joint4, axes]);
 }
 
 type XformVals = { x: number; y: number; z: number; rx: number; ry: number; rz: number };
@@ -73,6 +89,8 @@ export function SceneEditorPanel({ onOverrideChange, selected, onSelect, gizmoMo
   // New-package name entry (shown inline in the list).
   // The open package's name — always editable (like a program's), saved with the rest by Save.
   const [workName, setWorkName] = useState("");
+  const [adding, setAdding] = useState<"fixture" | "part" | null>(null);
+  const turnAxes = useTurnAxes(connected);
   const [savedName, setSavedName] = useState("");
 
   const loadCells = useCallback(async () => {
@@ -201,18 +219,27 @@ export function SceneEditorPanel({ onOverrideChange, selected, onSelect, gizmoMo
   };
   // Add a prop/part, then select it + frame the camera on it so the user lands on the new object
   // (instead of the whole scene reframing).
-  const addProp = () => {
-    const box = newBox(freshId("prop"), "New prop", [150, 155, 162]);
-    setWorkFix(a => [...a, box]);
-    onSelect?.({ kind: "fixture", id: box.id! });
-    onFocusObject?.({ kind: "fixture", id: box.id! });
+  const addItem = (kind: "fixture" | "part", type: SceneModelType) => {
+    setAdding(null);
+    let item = newItem(freshId(kind === "part" ? "part" : "prop"), type, kind === "part" ? PART_COLOR : PROP_COLOR);
+    // The one axis there is turns a new table; a new part goes on the one table there is.
+    if (type === "turntable" && turnAxes.length === 1) item = withModel(item, item.model as SceneModel, PROP_COLOR, { field: turnAxes[0].field });
+    if (kind === "part" && tables.length === 1) item = { ...item, on: tables[0].id, transform: { x: 0, y: 0, z: 0 } };
+    (kind === "part" ? setWorkParts : setWorkFix)(a => [...a, item]);
+    onSelect?.({ kind, id: item.id });
+    onFocusObject?.({ kind, id: item.id });
   };
-  const addPart = () => {
-    const box = newBox(freshId("part"), "New part", [120, 160, 220]);
-    setWorkParts(a => [...a, box]);
-    onSelect?.({ kind: "part", id: box.id! });
-    onFocusObject?.({ kind: "part", id: box.id! });
+
+  // ── rotary tables, and what sits on them ──
+  const tables = workFix.filter(f => !!platformOf(f));
+  /** Where a table's top is, so that a part taken off it stays there. */
+  const topOf = (t: CellFixture): CellTransform => ({ x: num(t.transform?.x), y: num(t.transform?.y), z: num(t.transform?.z) + num(platformOf(t)?.mount?.[2]) });
+  const offTable = (f: CellFixture, table: CellFixture | undefined): CellFixture => {
+    const { on: _on, ...rest } = f;
+    return { ...rest, transform: table ? { ...f.transform, ...topOf(table) } : f.transform };
   };
+  const putOn = (f: CellFixture, id: string | null): CellFixture =>
+    id === (f.on ?? null) ? f : id ? { ...f, on: id, transform: { x: 0, y: 0, z: 0, rz: f.transform?.rz ?? 0 } } : offTable(f, workFix.find(t => t.id === f.on));
 
   const dupFix = (i: number) => setWorkFix(a => {
     const src = a[i]; const base = (src.id || "prop").replace(/-copy(-\d+)?$/, "");
@@ -228,7 +255,11 @@ export function SceneEditorPanel({ onOverrideChange, selected, onSelect, gizmoMo
     const f = workFix[i];
     Alert.alert("Remove prop", `Remove "${f.name || f.id}" from the scene?`, [
       { text: "Cancel", style: "cancel" },
-      { text: "Remove", style: "destructive", onPress: () => setWorkFix(a => a.filter((_, j) => j !== i)) },
+      { text: "Remove", style: "destructive", onPress: () => {
+        const off = (a: CellFixture[]) => a.map(x => (x.on === f.id ? offTable(x, f) : x));
+        setWorkFix(a => off(a.filter((_, j) => j !== i)));
+        setWorkParts(off);
+      } },
     ]);
   };
   const removePart = (i: number) => {
@@ -299,7 +330,7 @@ export function SceneEditorPanel({ onOverrideChange, selected, onSelect, gizmoMo
       <View key={f.id}>
         {i > 0 ? <View style={styles.sep} /> : null}
         <ItemHeader icon={kind === "fixture" ? <Layers size={16} color={on ? colors.accent : colors.textFaint} /> : <Puzzle size={16} color={on ? colors.accent : colors.textFaint} />}
-          name={f.name || f.id} sub={placeSummary(f.transform)} highlighted={isSel}
+          name={f.name || f.id} sub={f.on ? `On ${workFix.find(t => t.id === f.on)?.name ?? "a table"}` : placeSummary(f.transform)} highlighted={isSel}
           on={on} onToggle={v => patch(i, { enabled: v })} open={open}
           onToggleOpen={() => { const willOpen = !open; setExpanded(willOpen ? key : null); onSelect?.(willOpen ? { kind, id: f.id } : null); }} />
         {open ? (
@@ -307,6 +338,24 @@ export function SceneEditorPanel({ onOverrideChange, selected, onSelect, gizmoMo
             {isSel && onGizmoMode && onGizmoSpace && (
               <GizmoBar mode={gizmoMode} space={gizmoSpace} onMode={onGizmoMode} onSpace={onGizmoSpace} />
             )}
+            <Input value={f.name ?? ""} onChangeText={name => patch(i, { name })} placeholder="Name" returnKeyType="done" accessibilityLabel="Name" />
+            <ModelFields item={f} color={kind === "part" ? PART_COLOR : PROP_COLOR} onChange={next => patch(i, next)} />
+            {platformOf(f) ? (
+              <Choice label="Turned by" value={turnDriveOf(f)?.field ?? ""}
+                options={[{ value: "", label: "Nothing" }, ...withCurrent(turnAxes, turnDriveOf(f)?.field)]}
+                hint={turnAxes.length ? undefined : "Set an auxiliary axis up as Rotary on the I/O page, and it shows here."}
+                onChange={field => patch(i, withModel(f, modelOf(f) ?? newModel("turntable"), PROP_COLOR, field ? { ...turnDriveOf(f), field } : null))} />
+            ) : null}
+            {turnDriveOf(f) ? (
+              <Choice label="Direction" value={turnDriveOf(f)!.reverse ? "cw" : "ccw"}
+                options={[{ value: "ccw", label: "Counterclockwise" }, { value: "cw", label: "Clockwise" }]}
+                onChange={v => patch(i, withModel(f, modelOf(f) ?? newModel("turntable"), PROP_COLOR, { ...(turnDriveOf(f) as TurnDrive), reverse: v === "cw" }))} />
+            ) : null}
+            {!platformOf(f) && tables.length > 0 ? (
+              <Choice label="Sits on" value={f.on ?? ""} options={[{ value: "", label: "Nothing" }, ...tables.map(t => ({ value: t.id, label: t.name || "Rotary table" }))]}
+                hint={f.on ? "It turns with the table. The position is from the middle of its top." : undefined}
+                onChange={id => (kind === "fixture" ? setWorkFix : setWorkParts)(a => a.map((x, j) => (j === i ? putOn(x, id || null) : x)))} />
+            ) : null}
             <TransformFields t={f.transform} onChange={p => (kind === "fixture" ? patchFixT : patchPartT)(i, p)} />
             <View style={styles.rowBtns}>
               <Button label="Duplicate" size="sm" variant="secondary" icon={<Copy size={14} color={colors.textSecondary} />} onPress={() => (kind === "fixture" ? dupFix : dupPart)(i)} style={styles.flexBtn} />
@@ -344,19 +393,29 @@ export function SceneEditorPanel({ onOverrideChange, selected, onSelect, gizmoMo
         {/* Tool models now live on each controller tool (Space → Tools), not in the cell package. */}
 
         <SectionLabel title="PROPS" count={workFix.length}
-          tip="Props are the fixed things around the robot: tables, fixtures, towers. Tap one to place it with the 3D handles or exact values; the eye shows or hides it." />
+          tip="Props are the things around the robot: tables, fixtures, rotary tables. Tap one to place it with the 3D handles or exact values; the eye shows or hides it." />
         <View style={styles.card}>
           {workFix.length === 0 ? <Text style={styles.emptyText}>No props yet. Tap + to place a fixture in the scene.</Text> : itemRows(workFix, "fixture")}
-          <AddRow label="Add Prop" border={workFix.length > 0} onPress={addProp} accessibilityLabel="Add prop" />
+          <AddRow label="Add Prop" border={workFix.length > 0} onPress={() => setAdding("fixture")} accessibilityLabel="Add prop" />
         </View>
 
         <SectionLabel title="PARTS" count={workParts.length}
-          tip="Parts are the workpieces the robot handles. Place them the same way as props." />
+          tip="Parts are the workpieces the robot handles. Place them the same way as props, or put one on a rotary table to turn with it." />
         <View style={styles.card}>
           {workParts.length === 0 ? <Text style={styles.emptyText}>No parts yet. Tap + to place a workpiece in the scene.</Text> : itemRows(workParts, "part")}
-          <AddRow label="Add Part" border={workParts.length > 0} onPress={addPart} accessibilityLabel="Add part" />
+          <AddRow label="Add Part" border={workParts.length > 0} onPress={() => setAdding("part")} accessibilityLabel="Add part" />
         </View>
       </ScrollView>
+
+      <BottomSheet visible={adding !== null} onClose={() => setAdding(null)} title={adding === "part" ? "Add Part" : "Add Prop"}>
+        {(adding === "part" ? PART_MODELS : PROP_MODELS).map((t, n) => (
+          <Pressable key={t} style={({ pressed }) => [styles.modelRow, n > 0 && styles.addRowBorder, pressed && styles.rowPressed]}
+            onPress={() => addItem(adding === "part" ? "part" : "fixture", t)} accessibilityRole="button" accessibilityLabel={SCENE_MODELS[t].label}>
+            <Text style={styles.rowName}>{SCENE_MODELS[t].label}</Text>
+            <Text style={styles.rowSub}>{SCENE_MODELS[t].description}</Text>
+          </Pressable>
+        ))}
+      </BottomSheet>
 
       {/* Bottom action bar, like the program builder's footer. */}
       <View style={styles.footer}>
@@ -377,6 +436,51 @@ export function SceneEditorPanel({ onOverrideChange, selected, onSelect, gizmoMo
 }
 
 // ── pieces ─────────────────────────────────────────────────────────────────────
+
+/** The axis a table is set to stays listed when the robot no longer has it. */
+const withCurrent = (axes: { field: string; label: string }[], field: string | undefined) =>
+  [...axes.map(a => ({ value: a.field, label: a.label })), ...(field && !axes.some(a => a.field === field) ? [{ value: field, label: "Not available" }] : [])];
+
+/** One of a few, as chips that wrap. */
+function Choice({ label, value, options, hint, onChange }: {
+  label: string; value: string; options: { value: string; label: string }[]; hint?: string; onChange: (v: string) => void;
+}) {
+  return (
+    <View style={styles.gizmo}>
+      <Text style={styles.fieldLabel}>{label}</Text>
+      <View style={styles.chips}>
+        {options.map(o => (
+          <Pressable key={o.value} style={[styles.chip, o.value === value && styles.chipOn]} onPress={() => onChange(o.value)}
+            accessibilityRole="radio" accessibilityState={{ checked: o.value === value }} accessibilityLabel={`${label}: ${o.label}`}>
+            <Text style={[styles.chipText, o.value === value && styles.chipTextOn]} numberOfLines={1}>{o.label}</Text>
+          </Pressable>
+        ))}
+      </View>
+      {hint ? <Text style={styles.rowSub}>{hint}</Text> : null}
+    </View>
+  );
+}
+
+/** The sizes of an item that is built from shapes (nothing for one drawn from a model file). */
+function ModelFields({ item, color, onChange }: { item: CellFixture; color: RGB; onChange: (next: CellFixture) => void }) {
+  const model = modelOf(item);
+  if (!model) return null;
+  const { fields } = SCENE_MODELS[model.type];
+  const cols = fields.length === 4 ? 2 : 3;
+  const rows = Array.from({ length: Math.ceil(fields.length / cols) }, (_, r) => fields.slice(r * cols, r * cols + cols));
+  return (
+    <View style={{ gap: spacing.xs }}>
+      {rows.map((row, r) => (
+        <View key={r} style={styles.stepGrid}>
+          {row.map(f => (
+            <Stepper key={f.key} label={f.label} unit="mm" value={num(Number(model[f.key] ?? f.value))} step={f.key === "wall" ? 0.5 : POS_STEP}
+              onChange={v => onChange(withModel(item, { ...model, [f.key]: Math.max(f.min, v) }, color))} />
+          ))}
+        </View>
+      ))}
+    </View>
+  );
+}
 
 /** The builder's section label: uppercase caption + count pill, info tip on the right. */
 function SectionLabel({ title, count, tip }: { title: string; count?: number; tip?: string }) {
@@ -509,6 +613,12 @@ const styles = StyleSheet.create({
 
   emptyText: { fontSize: 13, color: colors.textFaint, paddingHorizontal: 14, paddingVertical: spacing.md, lineHeight: 18 },
   addRow: { flexDirection: "row", alignItems: "center", gap: 6, paddingHorizontal: 14, paddingVertical: spacing.md },
+  modelRow: { paddingVertical: spacing.md, gap: 1 },
+  chips: { flexDirection: "row", flexWrap: "wrap", gap: 6 },
+  chip: { paddingHorizontal: 12, paddingVertical: 7, borderRadius: radii.pill, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface, maxWidth: "100%" },
+  chipOn: { borderColor: colors.accent, backgroundColor: colors.accentSoft },
+  chipText: { fontSize: 13, color: colors.textSecondary },
+  chipTextOn: { color: colors.accent, fontWeight: "600" },
   addRowBorder: { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.border },
   addText: { fontSize: 13, fontWeight: "600", color: colors.accent },
   createBox: { gap: spacing.sm, paddingHorizontal: 14, paddingVertical: spacing.md },

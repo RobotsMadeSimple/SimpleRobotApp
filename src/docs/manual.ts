@@ -10,11 +10,21 @@ import { REFERENCE, REFERENCE_CATEGORIES } from "./content/reference";
 import { MANUAL_SCREENS } from "./content/screens";
 import { generatedMarkdown } from "./generatedChapters";
 import { Block, inlineText, parseMarkdown } from "./markdown";
-import type { ManualChapterMeta, ManualFigure, ManualPart, RefEntry } from "./types";
+import type { ManualChapterMeta, ManualFigure, ManualId, ManualPart, RefEntry } from "./types";
 
 export const manual = MANUAL_MANIFEST;
 export const chapters: ManualChapterMeta[] = MANUAL_MANIFEST.chapters;
 export const reference: RefEntry[] = REFERENCE;
+
+/** Each manual's name and what it is about. */
+export const MANUALS: Record<ManualId, { title: string; subtitle: string }> = {
+  program: { title: "Programming Manual", subtitle: "How programs work, and every instruction with its parameters" },
+  gcode: { title: "G-code Manual", subtitle: "Making G-code programs, and every code the robot knows" },
+};
+
+/** The manual a chapter is in. */
+export const manualOf = (c: ManualChapterMeta | undefined): ManualId =>
+  manual.parts.some(p => p.id === c?.part && p.manual === "gcode") ? "gcode" : "program";
 
 const lc = (s: string) => s.toLowerCase();
 
@@ -32,13 +42,19 @@ export function chapterMeta(key: string): ManualChapterMeta | undefined {
 
 /** "Chapter 6" / "Appendix A". */
 export function chapterLabel(c: ManualChapterMeta): string {
-  return /^\d+$/.test(c.number) ? `Chapter ${c.number}` : `Appendix ${c.number}`;
+  const n = chapterNumber(c);
+  return /^\d+$/.test(n) ? `Chapter ${n}` : `Appendix ${n}`;
 }
 
-/** Chapters grouped by manifest part (one unnamed group when the manifest has no parts). */
-export function chapterGroups(): { part?: ManualPart; chapters: ManualChapterMeta[] }[] {
+/** The number as its own manual shows it ("G2" is chapter 2 of the G-code manual). */
+export const chapterNumber = (c: ManualChapterMeta): string => c.number.replace(/^G(?=\d)/, "");
+
+/** A manual's chapters grouped by manifest part (one unnamed group when the manifest has no parts). */
+export function chapterGroups(which: ManualId = "program"): { part?: ManualPart; chapters: ManualChapterMeta[] }[] {
+  if (which === "gcode") return [{ chapters: chapters.filter(c => manualOf(c) === "gcode") }];
   if (manual.parts.length === 0) return [{ chapters }];
   const groups = manual.parts
+    .filter(part => part.manual !== "gcode")
     .map(part => ({ part, chapters: chapters.filter(c => c.part === part.id) }))
     .filter(g => g.chapters.length > 0);
   const loose = chapters.filter(c => !c.part || !manual.parts.some(p => p.id === c.part));
@@ -69,8 +85,10 @@ export function chapterHeadings(id: string): ChapterHeading[] {
 }
 
 export function adjacentChapters(id: string): { prev?: ManualChapterMeta; next?: ManualChapterMeta } {
-  const i = chapters.findIndex(c => c.id === id);
-  return { prev: i > 0 ? chapters[i - 1] : undefined, next: i >= 0 ? chapters[i + 1] : undefined };
+  const which = manualOf(chapterMeta(id));
+  const list = chapters.filter(c => manualOf(c) === which);
+  const i = list.findIndex(c => c.id === id);
+  return { prev: i > 0 ? list[i - 1] : undefined, next: i >= 0 ? list[i + 1] : undefined };
 }
 
 // ── Reference ────────────────────────────────────────────────────────────────
@@ -133,7 +151,7 @@ export function screenFor(src: string): ImageSourcePropType | undefined {
 // ── Links ────────────────────────────────────────────────────────────────────
 
 export type DocTarget =
-  | { kind: "contents" }
+  | { kind: "contents"; manual?: ManualId }
   | { kind: "chapter"; id: string; anchor?: string }
   | { kind: "step"; key: string }
   | { kind: "external"; url: string };
@@ -192,7 +210,7 @@ export function resolveHref(href: string, fromChapter?: string): DocTarget | nul
 /** Expo Router href for a manual page. */
 export function manualRoute(t: DocTarget): string | null {
   switch (t.kind) {
-    case "contents": return "/(tabs)/program/manual";
+    case "contents": return `/(tabs)/program/manual${t.manual === "gcode" ? "?manual=gcode" : ""}`;
     case "chapter": return `/(tabs)/program/manual-chapter?id=${encodeURIComponent(t.id)}${t.anchor ? `&anchor=${encodeURIComponent(t.anchor)}` : ""}`;
     case "step": return `/(tabs)/program/manual-step?key=${encodeURIComponent(t.key)}`;
     default: return null;
@@ -203,7 +221,7 @@ export function manualRoute(t: DocTarget): string | null {
 
 export type SearchHit =
   | { kind: "chapter"; id: string; title: string; heading?: { id: string; text: string }; snippet: string; score: number }
-  | { kind: "step"; key: string; title: string; snippet: string; score: number };
+  | { kind: "step"; key: string; keyword: string; name: string; title: string; snippet: string; score: number };
 
 type Section = { chapter: ManualChapterMeta; heading?: { id: string; text: string }; text: string };
 let sections: Section[] | null = null;
@@ -246,12 +264,12 @@ function snippetAround(text: string, q: string): string {
   return (from > 0 ? "…" : "") + flat.slice(from, i + q.length + 70) + (i + q.length + 70 < flat.length ? "…" : "");
 }
 
-/** Search the instructions and chapter sections (substring match, ranked by where it matched). */
-export function searchManual(query: string, entries: RefEntry[] = reference): SearchHit[] {
+/** Search a manual's instructions and chapter sections (substring match, ranked by where it matched). */
+export function searchManual(query: string, entries: RefEntry[] = reference, which: ManualId = "program"): SearchHit[] {
   const q = lc(query.trim());
   if (q.length < 2) return [];
   const hits: SearchHit[] = [];
-  for (const e of entries) {
+  for (const e of which === "program" ? entries : []) {
     const kw = lc(e.keyword);
     const head = lc(`${e.keyword} ${e.name} ${e.aliases.join(" ")}`);
     const param = e.params.find(p => lc(`${p.key} ${p.label} ${p.inText} ${p.help}`).includes(q));
@@ -261,10 +279,11 @@ export function searchManual(query: string, entries: RefEntry[] = reference): Se
       const snippet = score >= 60 || (!param && !note) ? e.description
         : param ? `${param.label}${param.inText ? ` (${param.inText})` : ""}${param.help ? ` — ${param.help}` : ""}`
         : snippetAround(note!.replace(/`/g, ""), q);
-      hits.push({ kind: "step", key: e.type, title: `${e.keyword} — ${e.name}`, snippet, score });
+      hits.push({ kind: "step", key: e.type, keyword: e.keyword, name: e.name, title: `${e.keyword} — ${e.name}`, snippet, score });
     }
   }
   for (const s of allSections()) {
+    if (manualOf(s.chapter) !== which) continue;
     // The instruction chapter repeats the step list — the step hits already cover it.
     if (s.chapter.generated === "steps" && s.heading) continue;
     const title = lc(s.heading?.text ?? s.chapter.title);

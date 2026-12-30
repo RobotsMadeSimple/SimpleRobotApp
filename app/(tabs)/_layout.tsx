@@ -72,19 +72,17 @@ function usePreventBackExit() {
   }, []);
 }
 
-// A tab whose stack is currently showing one of these should NOT be reset to its index on a tab
+// A tab whose stack holds one of these should NOT be reset to its index on a tab
 // press — the user is mid-edit (a program / CNC / vision editor) or stepping through a teach wizard,
 // and jumping to the index would throw that away. Matches "editing a program or inside a wizard".
 function isProtectedRoute(name: string): boolean {
-  return /builder|teach/i.test(name) || name === "vision-editor";
+  return /builder|teach/i.test(name) || name === "vision-editor" || name === "gcode-editor";
 }
 
-/** The name of the screen a tab's nested stack is currently showing (its index when never visited). */
-function tabTopRoute(navigation: any, tabName: string): string {
+/** True when a tab has an editor or wizard open, also under another page (the manual opened from it). */
+function tabHasWorkOpen(navigation: any, tabName: string): boolean {
   const nested = navigation.getState?.()?.routes?.find((r: any) => r.name === tabName)?.state;
-  if (!nested?.routes?.length) return "index";
-  const idx = typeof nested.index === "number" ? nested.index : nested.routes.length - 1;
-  return nested.routes[idx]?.name ?? "index";
+  return !!nested?.routes?.some((r: any) => isProtectedRoute(r.name));
 }
 
 // Tapping a tab always lands on that tab's main index page — resetting any deeper stack — EXCEPT
@@ -94,7 +92,7 @@ function tabTopRoute(navigation: any, tabName: string): string {
 const tabResetListeners = ({ navigation, route }: any) => ({
   tabPress: (e: any) => {
     e.preventDefault();
-    if (isProtectedRoute(tabTopRoute(navigation, route.name))) {
+    if (tabHasWorkOpen(navigation, route.name)) {
       navigation.navigate(route.name); // switch to / stay on the tab, keeping its editor or wizard
     } else {
       navigation.navigate(route.name, { screen: "index" }); // pop back to the tab's main page

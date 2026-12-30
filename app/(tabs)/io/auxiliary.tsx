@@ -24,6 +24,15 @@ import {
   Square,
 } from "lucide-react-native";
 import { auxRoleMeta } from "@/src/components/ui/io/auxRoles";
+import {
+  actionSteps,
+  actionStepsPerSec,
+  AUX_JOG_ACCEL,
+  AUX_JOG_DECEL,
+  AUX_JOG_VELOCITY,
+  clampStepHz,
+  gripperGeom,
+} from "@/src/components/ui/io/auxJog";
 import { useKeyboardHeight } from "@/src/platform/keyboard";
 import { useLocalSearchParams } from "expo-router";
 import { usePushOnce } from "@/src/hooks/usePushOnce";
@@ -60,18 +69,6 @@ import {
   spacing,
   type,
 } from "@/src/components/ui/kit";
-
-// ── Jog constants ─────────────────────────────────────────────────────────────
-
-const AUX_JOG_VELOCITY = 800;
-const AUX_JOG_ACCEL    = 3200;
-const AUX_JOG_DECEL    = 5000;
-// Ceiling on any step rate we ask of the Uno. Its software step loop tops out around 10 kHz;
-// above that the firmware's velocity bookkeeping runs ahead of the pulses it can actually emit,
-// so a soft-stop computes a braking distance for a speed the motor never reached and the axis
-// keeps stepping long after release.
-const AUX_MAX_STEP_HZ  = 10000;
-const clampStepHz = (hz: number) => Math.max(1, Math.min(AUX_MAX_STEP_HZ, Math.round(hz)));
 
 // Aux Stepper Axis device-type tint (matches the purple used for this device
 // type on the IO index page's icon tile), via the kit's purple accent family.
@@ -183,29 +180,6 @@ function AuxJogButton({
       activeColor={colors.accent}
     />
   );
-}
-
-// ── Action helpers ────────────────────────────────────────────────────────────
-
-/** The configured action distance converted to motor steps.
- *  Physical (typed) axes convert distance→steps via auxStepsPerUnit; untyped
- *  axes treat actionDistance as raw steps. */
-function actionSteps(axis: AuxAxisChannelState): number {
-  const spu = auxStepsPerUnit(axis);
-  return axis.axisType && spu > 0
-    ? Math.round((axis.actionDistance || 0) * spu)
-    : Math.round(axis.actionDistance || 0);
-}
-
-/** The configured action velocity as motor steps/s. actionVelocity is in the axis unit/s
- *  (mm/s Linear, deg/s Rotary — as the aux-axis settings label it); untyped axes treat it as
- *  raw steps/s. Unset falls back to 800 steps/s. */
-function actionStepsPerSec(axis: AuxAxisChannelState): number {
-  if (!(axis.actionVelocity > 0)) return 800;
-  const spu = auxStepsPerUnit(axis);
-  return axis.axisType && spu > 0
-    ? Math.max(1, Math.round(axis.actionVelocity * spu))
-    : Math.round(axis.actionVelocity);
 }
 
 // ── AuxActionButton ───────────────────────────────────────────────────────────
@@ -354,21 +328,6 @@ function AuxSetPositionModal({
 // a target gap: the thumb follows the finger, and the jaws move once, on release.
 // Controller MoveAux is relative, so the move is the delta from the tracked gap. The
 // configured gap limits still drive programs and the Set-Position re-reference.
-
-function gripperGeom(axis: AuxAxisChannelState) {
-  const spm    = auxStepsPerUnit(axis);            // steps per mm of jaw gap
-  const open   = axis.gripperOpenMm   || 0;
-  const closed = axis.gripperClosedMm || 0;
-  const stroke = Math.abs(open - closed);
-  // Per-direction speed (mm/s) derived from the full-stroke time; fall back to
-  // actionVelocity, then a gentle default. Accel 0 = let the move use its default.
-  const fallbackVel = (axis.actionVelocity || 0) > 0 ? axis.actionVelocity : 20;
-  const openVel  = (axis.gripperOpenTimeSec  || 0) > 0 && stroke > 0 ? stroke / axis.gripperOpenTimeSec  : fallbackVel;
-  const closeVel = (axis.gripperCloseTimeSec || 0) > 0 && stroke > 0 ? stroke / axis.gripperCloseTimeSec : fallbackVel;
-  const accel     = axis.gripperAccel || 0;
-  const overTravel = axis.gripperOverTravelMm || 0;
-  return { spm, open, closed, stroke, openVel, closeVel, accel, overTravel, ok: spm > 0 && open !== closed };
-}
 
 // Type an exact gap to drive the jaws to — the tap target is the slider's mm readout.
 function GripperGapModal({ lo, hi, currentMm, onMove, onClose }: {

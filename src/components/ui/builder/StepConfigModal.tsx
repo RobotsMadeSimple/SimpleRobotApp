@@ -38,8 +38,9 @@ import {
   ioPinSymbol,
   isAssignableVariable,
   isListVariable,
+  isPointVariable,
+  pointText,
   isPointListVariable,
-  isRecordListVariable,
   isScalarListVariable,
 } from "@/src/models/robotModels";
 import { robotClient } from "@/src/services/RobotConnectService";
@@ -63,18 +64,23 @@ import { DeleteIconButton } from "@/src/components/ui/DeleteIconButton";
 import { colors, radii, accents, CautionNote } from "@/src/components/ui/kit";
 import { ms } from "./builderStyles";
 import { STEP_THEME, fmtMoveStop, movePointName, newId } from "./stepUtils";
-import { CatalogStepFields, fieldClaims, isFieldShown } from "./CatalogStepFields";
+import { CatalogStepFields, type CatalogStepFieldsProps, fieldClaims, isFieldShown } from "./CatalogStepFields";
 import { Axes6Fields, CatalogVarField, ExprMapField, TargetRefField } from "./catalogFieldControls";
 import { ExpressionField } from "./expressions/ExpressionEditorModal";
+import { RecordingFields } from "./RecordingFields";
 import { useStepCatalog } from "./useStepCatalog";
 import { appAlert } from "@/src/components/ui/AppAlert";
 import { ExpressionInput, TemplateInput } from "./NumericInputs";
-import { SetVariableFields } from "./SetVariableFields";
+import { PointValueField } from "./PointValueField";
+import { SetTargetField, setTargetPatch, SetVariableFields } from "./SetVariableFields";
 import { SaveImageFields } from "./SaveImageFields";
+import { SAVE_TO_VARIABLE_FIELDS, savePositionField, savesToVariable } from "./savePosition";
+import { ListValueField } from "./ListValueField";
 import { ConveyorStepFields } from "./ConveyorStepFields";
 import { VarPickerModal, VarSelectorButton } from "./VarPicker";
 import { ConditionGroupEditor, conditionSummary } from "./ConditionEditor";
 import { VarType } from "./VariableEditModal";
+import { GcodeProgramFields } from "./GcodeProgramFields";
 import { PluginStepFields, PluginStepHeader } from "./PluginStepFields";
 import { RunVisionStepFields } from "./RunVisionStepFields";
 import { MotionProfileField, MoveJointsFields } from "./MoveJointsFields";
@@ -198,7 +204,6 @@ export function StepConfigModal({
   // The single-target steps whose variable used to be an inline chip/radio list. Every target
   // now goes through the shared picker, which also offers "+ New <type> variable".
   const [loadCellVarPicker,  setLoadCellVarPicker]  = useState(false);
-  const [recordVarPicker,    setRecordVarPicker]    = useState(false);
   const [captureVarPicker,   setCaptureVarPicker]   = useState(false);
   const [serialResultVarPicker, setSerialResultVarPicker] = useState(false);
 
@@ -562,7 +567,8 @@ export function StepConfigModal({
     : movePointName(draft, allPoints, "Current Position");
 
   // Generic catalog fields for this draft (CatalogStepFields with the modal's wiring).
-  const catalogFields = (extra?: { only?: string[]; skip?: string[]; grouped?: boolean; special?: Record<string, () => React.ReactNode> }) => (
+  const catalogFields = (extra?: { only?: string[]; skip?: string[]; grouped?: boolean; special?: Record<string, () => React.ReactNode> }
+    & Partial<Pick<CatalogStepFieldsProps, "step" | "set" | "adjust">>) => (
     <CatalogStepFields
       key={draft.id}
       step={draft}
@@ -899,9 +905,26 @@ export function StepConfigModal({
                 // Mirrors the executor: an indexed points variable on its own is already a
                 // coordinate; everything else resolves to text naming a saved point.
                 const ptMatch    = /^\{?\s*\$(\w+)\s*\[([^\]]*)\]\s*\}?$/.exec(expr.trim());
+                const pointVars  = targetVars.filter(isPointVariable);
+                const onePoint   = pointVars.find(v => new RegExp(`^\\{?\\s*\\$${v.name}\\s*\\}?$`).test(expr.trim()));
                 const asPoints   = ptMatch && targetVars.some(v => isPointListVariable(v) && v.name === ptMatch[1]);
                 return (
                   <>
+                    {pointVars.length > 0 && (
+                      <>
+                        <Text style={ms.fieldLabel}>POINT VARIABLE</Text>
+                        <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6, marginTop: 6, marginBottom: 12 }}>
+                          {pointVars.map(v => (
+                            <TouchableOpacity key={v.id} activeOpacity={0.8}
+                              style={[ms.seg, { flexGrow: 0, flexShrink: 0, flexBasis: "auto", paddingHorizontal: 12, paddingVertical: 8 }, onePoint === v && ms.segActive]}
+                              onPress={() => set({ pointNameExpr: `$${v.name}` })}
+                              accessibilityRole="button" accessibilityState={{ selected: onePoint === v }}>
+                              <Text style={[ms.segText, { fontSize: 14 }, onePoint === v && ms.segTextActive]}>${v.name}</Text>
+                            </TouchableOpacity>
+                          ))}
+                        </View>
+                      </>
+                    )}
                     <Text style={ms.fieldLabel}>POINT EXPRESSION</Text>
                     <TemplateInput
                       style={ms.input}
@@ -909,14 +932,16 @@ export function StepConfigModal({
                       onChange={v => set({ pointNameExpr: v || undefined })}
                       placeholder="$target  ·  $pointsList[$index]  ·  {$binPrefix}{$index}"
                       variables={targetVars}
-                      insertToken={v => isPointListVariable(v) ? `$${v.name}[0]` : `{$${v.name}}`}
-                      create={{ type: "string" }}
+                      insertToken={v => isPointVariable(v) ? `$${v.name}` : isPointListVariable(v) ? `$${v.name}[0]` : `{$${v.name}}`}
+                      create={{ type: "point" }}
                       onCreateVariable={onSaveVariable} allVariables={variables}
                     />
 
                     {expr.trim().length > 0 && (
-                      <Text style={[ms.hintText, { marginTop: 8, fontWeight: "700", color: asPoints ? accents.cyan : accents.purple }]}>
-                        {asPoints
+                      <Text style={[ms.hintText, { marginTop: 8, fontWeight: "700", color: asPoints || onePoint ? accents.cyan : accents.purple }]}>
+                        {onePoint
+                          ? `The point held by $${onePoint.name}.`
+                          : asPoints
                           ? `Coordinates from element ${ptMatch![2].trim() || "0"} of $${ptMatch![1]}.`
                           : "Resolves to text, then matched against your saved points by name."}
                       </Text>
@@ -924,7 +949,8 @@ export function StepConfigModal({
 
                     <Text style={[ms.hintText, { marginTop: 8 }]}>
                       Re-resolved every time the step runs, so assigning the variables retargets the move.
-                      A <Text style={{ fontWeight: "700" }}>Points</Text> variable indexed on its own —{" "}
+                      A <Text style={{ fontWeight: "700" }}>Point</Text> variable moves to the point it holds. A{" "}
+                      <Text style={{ fontWeight: "700" }}>Points</Text> list indexed on its own —{" "}
                       <Text style={{ fontWeight: "700" }}>{"$pointsList[$index]"}</Text> — moves straight to those
                       coordinates. Anything else builds a saved point&apos;s <Text style={{ fontWeight: "700" }}>name</Text>:{" "}
                       a <Text style={{ fontWeight: "700" }}>String</Text> variable like{" "}
@@ -1320,81 +1346,9 @@ export function StepConfigModal({
         );
       }
       case "StartRecording":
-      case "StopRecording": {
-        const lcIoDevices = ioDevices ?? [];
-        const nid = draft!.loadCellDeviceId
-          ?? lcIoDevices.find(n => (n.pins ?? []).some(p => p.type === "LoadCell"))?.id
-          ?? lcIoDevices[0]?.id;
-        const lcPins = (lcIoDevices.find(n => n.id === nid)?.pins ?? []).filter(p => p.type === "LoadCell");
-        const isStart = draft!.type === "StartRecording";
-        // Stop Recording fills the target with {t, v, r} records, so only an object list fits.
-        const recVars = (variables ?? []).filter(isRecordListVariable);
-        return (
-          <>
-            {lcIoDevices.length > 1 && (
-              <>
-                <Text style={ms.fieldLabel}>NANO DEVICE</Text>
-                <View style={ms.segRow}>
-                  {lcIoDevices.map(n => {
-                    const active = nid === n.id;
-                    return (
-                      <TouchableOpacity key={n.id} style={[ms.seg, active && ms.segActive, { flex: 1 }]}
-                        onPress={() => set({ loadCellDeviceId: n.id, loadCellPin: undefined })} activeOpacity={0.8}>
-                        <Text style={[ms.segText, active && ms.segTextActive]} numberOfLines={1}>{n.name || n.id}</Text>
-                      </TouchableOpacity>
-                    );
-                  })}
-                </View>
-              </>
-            )}
-            <Text style={[ms.fieldLabel, { marginTop: 12 }]}>LOAD CELL</Text>
-            {lcPins.length === 0 ? (
-              <Text style={{ fontSize: 13, color: colors.textFaint, marginTop: 4 }}>No load cells configured on this Nano — add one on the I/O page.</Text>
-            ) : (
-              <View style={ms.segRow}>
-                {lcPins.map(p => {
-                  const active = draft!.loadCellPin === p.pin;
-                  return (
-                    <TouchableOpacity key={p.pin} style={[ms.seg, active && ms.segActive, { flex: 1 }]}
-                      onPress={() => set({ loadCellDeviceId: nid, loadCellPin: p.pin })} activeOpacity={0.8}>
-                      <Text style={[ms.segText, active && ms.segTextActive]} numberOfLines={1}>{p.name || `Pin ${p.pin}`}</Text>
-                    </TouchableOpacity>
-                  );
-                })}
-              </View>
-            )}
-            {isStart ? (
-              <>
-                <VarSelectorButton
-                  label="STORE INTO LIST VARIABLE"
-                  value={draft!.recordVariableName}
-                  accent={accents.cyan}
-                  placeholder="None — tap to select"
-                  onPress={() => setRecordVarPicker(true)}
-                />
-                <VarPickerModal
-                  filter={isAssignableVariable}
-                  visible={recordVarPicker}
-                  onClose={() => setRecordVarPicker(false)}
-                  variables={recVars}
-                  selected={draft!.recordVariableName}
-                  onSelect={v => { if (v) set({ recordVariableName: v.name }); setRecordVarPicker(false); }}
-                  title="Store Into List Variable"
-                  create={{ type: "list", elementType: "Record" }}
-                  onCreateVariable={onSaveVariable} allVariables={variables}
-                />
-                <Text style={[ms.hintText, { marginTop: 8 }]}>
-                  {`Captures every sample while recording; Stop Recording fills $${draft!.recordVariableName ?? "the variable"} with a list of {t, v, r} records.`}
-                </Text>
-              </>
-            ) : (
-              <Text style={[ms.hintText, { marginTop: 8 }]}>
-                Stops the recording for this load cell and stores the captured samples into its list variable.
-              </Text>
-            )}
-          </>
-        );
-      }
+      case "StopRecording":
+        return <RecordingFields step={draft!} set={set} setExpr={setExpr} variables={variables} contextVariables={contextVariables}
+          ioDevices={ioDevices ?? []} onSaveVariable={onSaveVariable} />;
       case "ExportData": {
         const cols = draft!.exportColumns ?? [];
         const setCols = (rows: JsonKeyValue[]) => set({ exportColumns: rows.length ? rows : undefined });
@@ -1808,7 +1762,7 @@ export function StepConfigModal({
 
       case "Loop": {
         const loopMode = draft!.loopMode ?? 'count';
-        const loopSourceVars = (variables ?? []).filter(isListVariable);
+        const loopSourceVars = (variables ?? []).filter(v => isListVariable(v) && !isPointVariable(v));
         const scalarVarsLoop = (variables ?? []).filter(v => !isListVariable(v) && !v.isStopwatch);
         // Number and boolean elements are values in their own right, so the executor can hand
         // one to the value variable. Anything else only gets the index — see the hint below.
@@ -2079,7 +2033,7 @@ export function StepConfigModal({
                 <Text style={{ fontSize: 14, fontWeight: "600", color: "#7c3aed" }}>Create New Routine…</Text>
               </TouchableOpacity>
             )}
-            <RoutineParamsSection
+            <RoutineParamsSection points={allPoints}
               step={draft!}
               routine={routines.find(r => draft!.routineId ? r.id === draft!.routineId : r.name === draft!.routineName)}
               set={set}
@@ -2127,7 +2081,7 @@ export function StepConfigModal({
         );
 
       case "SetVariable":
-        return <SetVariableFields draft={draft!} variables={variables} contextVariables={contextVariables} set={set} onCreateVariable={onCreateVariable} onSaveVariable={onSaveVariable} />;
+        return <SetVariableFields draft={draft!} points={allPoints} variables={variables} contextVariables={contextVariables} set={set} onCreateVariable={onCreateVariable} onSaveVariable={onSaveVariable} />;
 
       case "Label": {
         const otherLabels = (scopeSteps ?? [])
@@ -2285,6 +2239,9 @@ export function StepConfigModal({
             The robot must be in a safe position before homing begins.
           </Text>
         );
+
+      case "GcodeProgram":
+        return <GcodeProgramFields draft={draft!} set={set} />;
 
       case "SetJointPosition": {
         const JOINTS = [
@@ -3094,6 +3051,14 @@ export function StepConfigModal({
           </>
         );
 
+      case "SavePosition":
+        return !catalog.spec("SavePosition") ? null : savesToVariable(draft!) ? catalogFields() : catalogFields({
+          skip: SAVE_TO_VARIABLE_FIELDS,
+          step: { ...draft!, savePositionTo: "point" },
+          set: p => set({ savePositionTo: "point", ...p }),
+          adjust: savePositionField,
+        });
+
       case "StopwatchControl":
         return (
           <>
@@ -3723,7 +3688,7 @@ export function StepConfigModal({
         );
 
       case "ListOp": {
-        const list = (variables ?? []).find(v => v.name === draft!.variableName);
+        const list = [...(variables ?? []), ...(contextVariables ?? [])].find(v => v.name === draft!.variableName);
         const el = list ? variableList(list)?.elementType : undefined;
         const structured = el === "Point" || el === "Record";
         return (
@@ -3731,14 +3696,19 @@ export function StepConfigModal({
             {catalogFields({
               skip: structured ? ["listValueExpr"] : el ? ["listFields", "listSortField"] : [],
               special: {
-                listFields: () => (
-                  <ListFieldsEditor step={draft!} set={set} elementType={el} variables={variables} contextVariables={contextVariables} />
+                variableName: () => (
+                  <SetTargetField value={draft!.variableName} variables={variables} contextVariables={contextVariables} onSaveVariable={onSaveVariable}
+                    onSelect={v => { if (v.name !== draft!.variableName) set(setTargetPatch(draft!, v, list)); }} />
                 ),
+                listFields: () => {
+                  const editor = <ListFieldsEditor step={draft!} set={set} elementType={el} variables={variables} contextVariables={contextVariables} />;
+                  return structured && draft!.listAction !== "setField" ? (
+                    <ListValueField key={`${draft!.variableName} ${el}`} step={draft!} set={set} elementType={el!} fields={editor}
+                      variables={variables} contextVariables={contextVariables} />
+                  ) : editor;
+                },
               },
             })}
-            {draft!.listAction === "append" && el === "Point" && !Object.keys(draft!.listFields ?? {}).length && (
-              <Text style={ms.hintText}>With no fields set, Append adds the robot&apos;s current position.</Text>
-            )}
           </>
         );
       }
@@ -4125,7 +4095,7 @@ const PARAM_MODE_LABEL: Record<NonNullable<ProgramVariable["paramMode"]>, string
 
 /** The caller variables a parameter's result may be copied into. */
 const paramVarKinds = (p: ProgramVariable): string[] =>
-  p.isString ? ["string"] : p.isBoolean ? ["boolean", "number"] : isListVariable(p) ? ["list"] : ["number"];
+  p.isString ? ["string"] : p.isBoolean ? ["boolean", "number"] : isPointVariable(p) ? ["point", "list:Point"] : isListVariable(p) ? ["list"] : ["number"];
 
 /**
  * One row per parameter of the called routine: an argument for `in` / `in-out` parameters
@@ -4133,10 +4103,11 @@ const paramVarKinds = (p: ProgramVariable): string[] =>
  * `in-out` ones (filled when it returns). Parameters are routine variables marked In, Out or
  * In-Out in the routine's variable editor.
  */
-function RoutineParamsSection({ step, routine, set, variables, contextVariables, onSaveVariable }: {
+function RoutineParamsSection({ step, routine, set, points, variables, contextVariables, onSaveVariable }: {
   step: ProgramStep;
   routine: { variables?: ProgramVariable[] } | undefined;
   set: (fields: Partial<ProgramStep>) => void;
+  points: Point[];
   variables?: ProgramVariable[];
   contextVariables?: ProgramVariable[];
   onSaveVariable?: (v: ProgramVariable) => void;
@@ -4171,7 +4142,7 @@ function RoutineParamsSection({ step, routine, set, variables, contextVariables,
         const mode = p.paramMode!;
         const takesIn = mode === "in" || mode === "inOut";
         const givesOut = mode === "out" || mode === "inOut";
-        const fallback = p.isString ? (p.stringValue ?? "") : (p.valueExpression?.trim() || String(p.value ?? 0));
+        const fallback = isPointVariable(p) ? pointText(p) : p.isString ? (p.stringValue ?? "") : (p.valueExpression?.trim() || String(p.value ?? 0));
         return (
           <View key={p.id} style={sc.paramCard}>
             <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
@@ -4186,6 +4157,9 @@ function RoutineParamsSection({ step, routine, set, variables, contextVariables,
                   <TemplateInput style={ms.input} value={args[p.name] ?? ""} onChange={v => setArg(p.name, v)}
                     placeholder={fallback ? `"${fallback}" (routine default)` : "text"} variables={variables}
                     create={{ type: "string" }} onCreateVariable={onSaveVariable} allVariables={variables} />
+                ) : isPointVariable(p) ? (
+                  <PointValueField label={`${p.name} argument`} value={{ expr: args[p.name] }} onChange={v => setArg(p.name, v.expr ?? "")}
+                    points={points} variables={variables} contextVariables={contextVariables} placeholder={`${fallback} (routine default)`} />
                 ) : (
                   <ExpressionField value={args[p.name] ?? ""} onChange={v => setArg(p.name, v)}
                     title={`${p.name} argument`} placeholder={`${fallback} (routine default)`}

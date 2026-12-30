@@ -4,7 +4,6 @@ import { Crosshair, Save } from "lucide-react-native";
 
 import JogPad from "@/src/components/ui/JogPad";
 import { Button, buttonTextColor, Card, Chip, ChipGroup, FormRow, Input, PositionReadout, RadioRow, SegmentedControl } from "@/src/components/ui/kit";
-import { usePaneLayout } from "@/src/components/ui/responsive";
 import { cs } from "@/src/components/ui/calibration/calibrationStyles";
 import { Notice } from "@/src/components/ui/calibration/Notice";
 import { Attention, Requirement, StepFooter } from "@/src/components/ui/calibration/StepRequirements";
@@ -121,7 +120,6 @@ export function GridTeachCornerStep({
   name: string; onName: (v: string) => void; nameError?: string;
   description: string; onDescription: (v: string) => void;
 }) {
-  const isWide = usePaneLayout() === "desktop";
   const status = useRobotStatus();
   const jogSpeeds = useJogSpeeds();
   const [speed, setSpeed] = useState("1mm");
@@ -138,11 +136,11 @@ export function GridTeachCornerStep({
   ];
 
   const targetPane = (
-    <View style={[cs.pane, isWide && cs.paneWide]}>
+    <View style={cs.pane}>
       <Card style={cs.cardGap}>
         <Text style={cs.label}>Corner {index + 1} of {total}</Text>
         <Text style={cs.strong}>{cornerLabel(corner, rows, cols)}</Text>
-        <GridSchematic rows={rows} cols={cols} corners={methodCorners(method)} active={corner} taught={taught} size={isWide ? 220 : 180} />
+        <GridSchematic rows={rows} cols={cols} corners={methodCorners(method)} active={corner} taught={taught} size={180} />
         <Attention show={!mine} tag="Jog there, then Teach">
           <View style={cs.buttons}>
             <Button
@@ -169,7 +167,7 @@ export function GridTeachCornerStep({
   );
 
   const jogPane = (
-    <View style={[cs.pane, isWide && cs.paneWide]}>
+    <View style={cs.pane}>
       <Card style={cs.cardGap}>
         <View style={cs.rowBetween}>
           <Text style={cs.label}>Tool</Text>
@@ -196,7 +194,7 @@ export function GridTeachCornerStep({
 
   return (
     <View style={cs.step}>
-      <View style={[cs.panes, isWide && cs.panesWide]}>
+      <View style={cs.panes}>
         {targetPane}
         {jogPane}
       </View>

@@ -9,6 +9,7 @@ import {
   ValidationProblem,
   isAssignableVariable,
   isListVariable,
+  isPointVariable,
   isPointListVariable,
   isRecordListVariable,
   variableList,
@@ -429,7 +430,8 @@ export function matchesVarKinds(v: ProgramVariable, kinds: string[] | undefined)
       case "string":    return !!v.isString;
       case "image":     return !!v.isImage;
       case "stopwatch": return !!v.isStopwatch;
-      case "list":      return isListVariable(v);
+      case "point":     return isPointVariable(v);
+      case "list":      return isListVariable(v) && !isPointVariable(v);
       case "list:Point":  return isPointListVariable(v);
       case "list:Record": return isRecordListVariable(v);
       case "list:Number":  return variableList(v)?.elementType === "Number";
@@ -553,9 +555,9 @@ export function TargetRefField({ label, pointId, pointName, expr, points, variab
           style={ms.input}
           value={expr ?? ""}
           onChange={v => onExpr(v || undefined)}
-          placeholder="$pointsList[$index]  ·  {$name}"
+          placeholder="$point  ·  $pointsList[$index]  ·  {$name}"
           variables={(variables ?? []).filter(v => !v.isImage)}
-          insertToken={v => isPointListVariable(v) ? `$${v.name}[0]` : `{$${v.name}}`}
+          insertToken={v => isPointVariable(v) ? `$${v.name}` : isPointListVariable(v) ? `$${v.name}[0]` : `{$${v.name}}`}
           create={{ type: "list", elementType: "Point" }}
           onCreateVariable={onSaveVariable}
           allVariables={variables}

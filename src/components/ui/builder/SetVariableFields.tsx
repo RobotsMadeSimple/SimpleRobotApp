@@ -8,7 +8,10 @@ import {
   View,
 } from "react-native";
 import { Check, ChevronDown } from "lucide-react-native";
-import { isAssignableVariable, isListVariable, ProgramStep, ProgramVariable } from "@/src/models/robotModels";
+import {
+  isAssignableVariable, isListVariable, isPointVariable, POINT_AXES, type Point, type PointAxis, ProgramStep, ProgramVariable, variableList,
+} from "@/src/models/robotModels";
+import { PointValueField } from "./PointValueField";
 import { VarPickerModal, type VarCreateSpec } from "./VarPicker";
 import type { VarType } from "./VariableEditModal";
 import { ms, svs } from "./builderStyles";
@@ -82,14 +85,78 @@ function SvDropdownModal({
 /** A SetVariable target can be any assignable kind; a plain number is the usual one. */
 const SET_VAR_CREATE: VarCreateSpec = { type: "number", label: "variable" };
 
+/**
+ * The step changes for choosing `v` as the variable. Set Variable is one block with two stored types:
+ * SetVariable for a single value, ListOp for a list, whose elements are changed one action at a time.
+ */
+export function setTargetPatch(step: ProgramStep, v: ProgramVariable, from: ProgramVariable | undefined): Partial<ProgramStep> {
+  const list = isListVariable(v) && !isPointVariable(v);
+  if (list) {
+    const el = variableList(v)?.elementType;
+    if (step.type === "ListOp" && from && variableList(from)?.elementType === el) return { variableName: v.name };
+    return {
+      type: "ListOp", variableName: v.name, listAction: step.type === "ListOp" ? step.listAction : "append",
+      listValueExpr: el === "Point" ? "here" : undefined, listFields: undefined, listSortField: undefined,
+      variableExpr: undefined, pointId: undefined, pointName: undefined,
+    };
+  }
+  const { listIndex: _listIndex, ...expressions } = step.expressions ?? {};
+  return {
+    type: "SetVariable", variableName: v.name,
+    variableExpr: isPointVariable(v) && step.listValueExpr === "here" ? "here" : undefined,
+    listAction: undefined, listIndex: undefined, listValueExpr: undefined, listFields: undefined,
+    listSourceVariable: undefined, listSortField: undefined, listSortDescending: undefined,
+    expressions: Object.keys(expressions).length ? expressions : undefined,
+  };
+}
+
+/** The variable a Set Variable step changes: any assignable one, a list too. */
+export function SetTargetField({ value, selected, variables, contextVariables, onSaveVariable, onSelect }: {
+  value: string | undefined;
+  /** The variable's own name, when `value` names one axis of it. */
+  selected?: string;
+  variables: ProgramVariable[] | undefined;
+  contextVariables?: ProgramVariable[];
+  onSaveVariable?: (v: ProgramVariable) => void;
+  onSelect: (v: ProgramVariable) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  return (
+    <>
+      <Text style={ms.fieldLabel}>VARIABLE</Text>
+      <TouchableOpacity style={svs.selectBtn} onPress={() => setOpen(true)} activeOpacity={0.75}>
+        <Text style={[svs.selectBtnText, !value && svs.selectBtnPlaceholder]}>{value ? `$${value}` : "Select variable…"}</Text>
+        <ChevronDown size={14} color={accents.purple} />
+      </TouchableOpacity>
+      {/* The shared picker, with search, kind chips and "+ New variable" */}
+      <VarPickerModal
+        visible={open}
+        onClose={() => setOpen(false)}
+        variables={variables ?? []}
+        contextVariables={contextVariables}
+        contextLabel="Caller variables"
+        filter={isAssignableVariable}
+        selected={selected ?? value}
+        title="Variable"
+        create={SET_VAR_CREATE}
+        onCreateVariable={onSaveVariable}
+        onSelect={v => { setOpen(false); if (v) onSelect(v); }}
+      />
+    </>
+  );
+}
+
 export function SetVariableFields({
   draft,
+  points,
   variables,
   contextVariables,
   set,
   onSaveVariable,
 }: {
   draft: ProgramStep;
+  /** Saved points a point variable can be set from. */
+  points: Point[];
   variables: ProgramVariable[] | undefined;
   contextVariables?: ProgramVariable[];
   set: (p: Partial<ProgramStep>) => void;
@@ -104,11 +171,14 @@ export function SetVariableFields({
   const initial = useMemo(() => parseVarExpr(draft.variableName, draft.variableExpr), []);
   const [op, setOp]           = useState<SetVarOp>(initial.op);
   const [rawVal, setRawVal]   = useState(initial.val);
-  const [varDropOpen, setVarDropOpen] = useState(false);
   const [opDropOpen,  setOpDropOpen]  = useState(false);
   const [strVarPickerOpen, setStrVarPickerOpen] = useState(false);
 
-  const selectedVar = [...(variables ?? []), ...(contextVariables ?? [])].find(v => v.name === draft.variableName);
+  // `p.z` is one axis of the point variable `p`: a number like any other, so every operation works on it.
+  const [baseName, axis] = (draft.variableName ?? "").split(".") as [string, PointAxis | undefined];
+  const selectedVar = [...(variables ?? []), ...(contextVariables ?? [])].find(v => v.name === baseName);
+  const isPoint = !!selectedVar && isPointVariable(selectedVar);
+  const wholePoint = isPoint && !axis;
   const isStringVar = selectedVar?.isString === true;
   // Only assignable variables are targets: a computed variable is a formula and a
   // write to it is refused (validation code computedVariable).
@@ -123,9 +193,25 @@ export function SetVariableFields({
   // Takes the variable itself rather than its name: one just created by the picker is
   // not in `variables` until the builder's commit comes back through props.
   function selectVar(v: ProgramVariable) {
-    setVarDropOpen(false);
+    if (isListVariable(v) && !isPointVariable(v)) { set(setTargetPatch(draft, v, selectedVar)); return; }
+    if (isPointVariable(v) || wholePoint) {
+      // A point takes a position, everything else a value: neither means anything to the other.
+      setRawVal(""); setOp("=");
+      set({ variableName: v.name, variableExpr: undefined, pointId: undefined, pointName: undefined });
+      return;
+    }
     const effectiveOp: SetVarOp = v.isString === true ? "=" : op;
     set({ variableName: v.name, variableExpr: buildVarExpr(v.name, effectiveOp, rawVal) });
+  }
+
+  /** The whole point (undefined) or one of its axes. */
+  function selectAxis(next: PointAxis | undefined) {
+    if (next === axis) return;
+    const name = next ? `${baseName}.${next}` : baseName;
+    if (!next || !axis) {
+      setRawVal(""); setOp("=");
+      set({ variableName: name, variableExpr: undefined, pointId: undefined, pointName: undefined });
+    } else set({ variableName: name, variableExpr: buildVarExpr(name, op, rawVal) });
   }
 
   function selectOp(next: SetVarOp) {
@@ -156,23 +242,43 @@ export function SetVariableFields({
     );
   }
 
-  const preview = draft.variableName && rawVal
+  const preview = draft.variableName && rawVal && !wholePoint
     ? `$${draft.variableName} = ${buildVarExpr(draft.variableName, isStringVar ? "=" : op, rawVal) ?? "?"}`
     : null;
 
   return (
     <>
       {/* Row 1 — Variable */}
-      <Text style={ms.fieldLabel}>VARIABLE</Text>
-      <TouchableOpacity style={svs.selectBtn} onPress={() => setVarDropOpen(true)} activeOpacity={0.75}>
-        <Text style={[svs.selectBtnText, !draft.variableName && svs.selectBtnPlaceholder]}>
-          {draft.variableName ? `$${draft.variableName}` : "Select variable…"}
-        </Text>
-        <ChevronDown size={14} color={accents.purple} />
-      </TouchableOpacity>
+      <SetTargetField value={draft.variableName} selected={baseName || undefined} variables={variables} contextVariables={contextVariables}
+        onSaveVariable={onSaveVariable} onSelect={selectVar} />
+
+      {isPoint && (
+        <>
+          <Text style={[ms.fieldLabel, { marginTop: 12 }]}>SET</Text>
+          <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6, marginTop: 6 }}>
+            {([undefined, ...POINT_AXES] as const).map(a => (
+              <TouchableOpacity key={a ?? "all"} activeOpacity={0.8} onPress={() => selectAxis(a)}
+                style={[ms.seg, { flexGrow: 0, flexShrink: 0, flexBasis: "auto", paddingHorizontal: 12, paddingVertical: 8 }, a === axis && ms.segActive]}
+                accessibilityRole="button" accessibilityState={{ selected: a === axis }}>
+                <Text style={[ms.segText, { fontSize: 13 }, a === axis && ms.segTextActive]}>{a ? a.toUpperCase() : "Whole point"}</Text>
+              </TouchableOpacity>
+            ))}
+          </View>
+        </>
+      )}
+
+      {wholePoint && (
+        <>
+          <Text style={[ms.fieldLabel, { marginTop: 12 }]}>TO</Text>
+          <PointValueField key={baseName} label={`Set $${baseName}`} exclude={baseName} points={points}
+            variables={variables} contextVariables={contextVariables}
+            value={{ expr: draft.variableExpr, pointId: draft.pointId }}
+            onChange={v => set({ variableExpr: v.expr, pointId: v.pointId, pointName: v.pointId ? v.expr : undefined })} />
+        </>
+      )}
 
       {/* Row 2 — Operator (hidden for string vars — strings only support assign) */}
-      {!isStringVar && (
+      {!isStringVar && !wholePoint && (
         <>
           <Text style={[ms.fieldLabel, { marginTop: 12 }]}>OPERATION</Text>
           <TouchableOpacity style={svs.selectBtn} onPress={() => setOpDropOpen(true)} activeOpacity={0.75}>
@@ -184,7 +290,7 @@ export function SetVariableFields({
       )}
 
       {/* Row 3 — Value */}
-      {isStringVar ? (
+      {wholePoint ? null : isStringVar ? (
         <>
           <Text style={[ms.fieldLabel, { marginTop: 12 }]}>STRING VALUE</Text>
           <View style={{ flexDirection: "row", gap: 6 }}>
@@ -234,21 +340,6 @@ export function SetVariableFields({
 
       {/* Live preview */}
       {preview && <Text style={svs.preview}>{preview}</Text>}
-
-      {/* Variable picker — the shared one, with search, kind chips and "+ New variable" */}
-      <VarPickerModal
-        visible={varDropOpen}
-        onClose={() => setVarDropOpen(false)}
-        variables={variables ?? []}
-        contextVariables={contextVariables}
-        contextLabel="Caller variables"
-        filter={isAssignableVariable}
-        selected={draft.variableName}
-        title="Variable"
-        create={SET_VAR_CREATE}
-        onCreateVariable={onSaveVariable}
-        onSelect={v => { if (v) selectVar(v); }}
-      />
 
       {/* Operator picker modal (numeric vars only) */}
       {!isStringVar && (

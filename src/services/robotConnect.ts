@@ -2,6 +2,7 @@ import { getSelectedRobot, setSelectedRobot } from "../connections/robotState";
 import type { RobotInfo } from "../models/robotModels";
 import { pickReachableEndpoint } from "./addressPick";
 import { knownEndpoints, recordConnection } from "./connectionStore";
+import { confirmedAddress } from "./robotAvailability";
 import { robotClient } from "./RobotConnectService";
 import { robotDiscovery } from "./RobotDiscoveryService";
 
@@ -20,12 +21,19 @@ function go(entry: RobotInfo) {
 
 /**
  * Connect to `robot`. With `exact`, use exactly its address (the user picked or typed it).
- * Otherwise: a robot discovery currently sees is used at the address discovery already probed;
+ * Otherwise: an address the connection screen has just seen answer is used; a robot discovery currently sees is used at the address discovery already probed;
  * a robot known on one address connects straight away; one known on several connects to the best
  * guess at once while every known address is probed, and switches to the best one that answers if
  * the guess hasn't connected by then.
  */
 export async function connectToRobot(robot: RobotInfo, opts: { exact?: boolean } = {}): Promise<void> {
+  const confirmed = opts.exact ? null : confirmedAddress(robot);
+  if (confirmed) {
+    attempt++; // ends an earlier connect that is still picking an address
+    go({ ...robot, ipAddress: confirmed.host, port: confirmed.port });
+    return;
+  }
+
   const serial = robot.serialNumber?.trim();
   const live = !opts.exact && serial ? robotDiscovery.find(serial) : undefined;
   if (opts.exact || live) {

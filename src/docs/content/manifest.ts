@@ -4,7 +4,7 @@ import type { ManualManifest } from "../types";
 export const MANUAL_MANIFEST: ManualManifest = {
   "title": "SimpleRobot Programming Manual",
   "subtitle": "Blocks and Simple Robot Script — concepts, instruction reference, functions and error codes",
-  "version": "Language v1 · 2026-11-10",
+  "version": "Language v1 · 2026-12-24",
   "parts": [
     {
       "id": "part-concepts",
@@ -43,6 +43,19 @@ export const MANUAL_MANIFEST: ManualManifest = {
         "grammar",
         "keywords",
         "quick-reference"
+      ]
+    },
+    {
+      "id": "part-gcode",
+      "title": "G-code",
+      "manual": "gcode",
+      "chapters": [
+        "gcode",
+        "gcode-zero",
+        "gcode-moves",
+        "gcode-axis",
+        "gcode-outputs",
+        "gcode-codes"
       ]
     }
   ],
@@ -197,6 +210,48 @@ export const MANUAL_MANIFEST: ManualManifest = {
       "number": "C",
       "title": "Quick Reference Cards",
       "part": "part-appendices"
+    },
+    {
+      "id": "gcode",
+      "file": "G1-gcode-programs",
+      "number": "G1",
+      "title": "G-code Programs",
+      "part": "part-gcode"
+    },
+    {
+      "id": "gcode-zero",
+      "file": "G2-gcode-zero",
+      "number": "G2",
+      "title": "Positions and Zero",
+      "part": "part-gcode"
+    },
+    {
+      "id": "gcode-moves",
+      "file": "G3-gcode-moves",
+      "number": "G3",
+      "title": "Moves and Speed",
+      "part": "part-gcode"
+    },
+    {
+      "id": "gcode-axis",
+      "file": "G4-gcode-axis",
+      "number": "G4",
+      "title": "The A Axis",
+      "part": "part-gcode"
+    },
+    {
+      "id": "gcode-outputs",
+      "file": "G5-gcode-outputs",
+      "number": "G5",
+      "title": "Outputs, Tools and Pauses",
+      "part": "part-gcode"
+    },
+    {
+      "id": "gcode-codes",
+      "file": "G6-gcode-codes",
+      "number": "G6",
+      "title": "Code Reference",
+      "part": "part-gcode"
     }
   ]
 };

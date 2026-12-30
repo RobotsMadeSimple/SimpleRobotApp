@@ -1,14 +1,16 @@
-// The manual's contents: search, the chapters, and the instruction reference grouped by
-// category. Used by the manual route and the step editor's help panel.
+// A manual's contents: search and the chapters, and for the programming manual the instruction
+// reference grouped by category, named the way the reader edits programs (Blocks or Text). Used by the manual route and the step editor's help panel.
 
 import { BookOpen, ChevronRight, FileText, ListTree, Search } from "lucide-react-native";
 import { useMemo, useState } from "react";
 import { Pressable, StyleSheet, Text, View } from "react-native";
 
 import { Card, Divider, EmptyState, Input, SectionHeader, StatusPill, colors, radii, spacing, type } from "@/src/components/ui/kit";
-import { DocTarget, categoryLabel, categoryOrder, chapterGroups, chapterLabel, chapters, manual, searchManual } from "@/src/docs/manual";
-import type { RefEntry } from "@/src/docs/types";
+import { DocTarget, categoryLabel, categoryOrder, chapterGroups, chapterLabel, chapterNumber, chapters, manual as manifest, searchManual } from "@/src/docs/manual";
+import type { ManualId, RefEntry } from "@/src/docs/types";
 import { useReferenceList } from "@/src/docs/useStepReference";
+import { EditorModeToggle } from "@/src/components/ui/builder/EditorToolbar";
+import { setEditorView, useEditorView } from "@/src/services/editorView";
 
 function PressRow({ onPress, children, label }: { onPress: () => void; children: React.ReactNode; label: string }) {
   return (
@@ -24,13 +26,13 @@ function PressRow({ onPress, children, label }: { onPress: () => void; children:
   );
 }
 
-function ChapterList({ onNavigate }: { onNavigate: (t: DocTarget) => void }) {
+function ChapterList({ which, onNavigate }: { which: ManualId; onNavigate: (t: DocTarget) => void }) {
   if (chapters.length === 0) {
     return <EmptyState icon={<BookOpen size={28} color={colors.textFaint} />} title="No chapters yet" subtitle="This version of the app has no manual chapters bundled." />;
   }
   return (
     <View style={styles.groups}>
-      {chapterGroups().map((g, gi) => (
+      {chapterGroups(which).map((g, gi) => (
         <View key={g.part?.id ?? `g${gi}`} style={styles.group}>
           {!!g.part && <Text style={styles.groupLabel}>{g.part.title}</Text>}
           <Card padded={false}>
@@ -38,8 +40,8 @@ function ChapterList({ onNavigate }: { onNavigate: (t: DocTarget) => void }) {
               <View key={c.id}>
                 {i > 0 && <Divider />}
                 <PressRow label={`${chapterLabel(c)}: ${c.title}`} onPress={() => onNavigate({ kind: "chapter", id: c.id })}>
-                  <View style={[styles.num, !/^\d+$/.test(c.number) && styles.numAppendix]}>
-                    <Text style={[styles.numText, !/^\d+$/.test(c.number) && styles.numTextAppendix]}>{c.number}</Text>
+                  <View style={[styles.num, !/^\d+$/.test(chapterNumber(c)) && styles.numAppendix]}>
+                    <Text style={[styles.numText, !/^\d+$/.test(chapterNumber(c)) && styles.numTextAppendix]}>{chapterNumber(c)}</Text>
                   </View>
                   <Text style={styles.chapterTitle} numberOfLines={2}>{c.title}</Text>
                 </PressRow>
@@ -52,8 +54,10 @@ function ChapterList({ onNavigate }: { onNavigate: (t: DocTarget) => void }) {
   );
 }
 
-function ReferenceList({ entries, live, categories, onNavigate }: {
+function ReferenceList({ entries, blocks, live, categories, onNavigate }: {
   entries: RefEntry[];
+  /** Name steps as the block editor does, with the keyword second. */
+  blocks: boolean;
   live: boolean;
   categories?: { key: string; label: string }[];
   onNavigate: (t: DocTarget) => void;
@@ -81,9 +85,15 @@ function ReferenceList({ entries, live, categories, onNavigate }: {
             {list.map((e, i) => (
               <View key={e.type}>
                 {i > 0 && <Divider />}
-                <PressRow label={`${e.keyword}, ${e.name}`} onPress={() => onNavigate({ kind: "step", key: e.type })}>
-                  <Text style={styles.kw} numberOfLines={1}>{e.keyword}</Text>
-                  <Text style={styles.blockName} numberOfLines={1}>{e.name}</Text>
+                <PressRow label={blocks ? e.name : `${e.keyword}, ${e.name}`} onPress={() => onNavigate({ kind: "step", key: e.type })}>
+                  {blocks ? (
+                    <Text style={styles.chapterTitle} numberOfLines={1}>{e.name}</Text>
+                  ) : (
+                    <>
+                      <Text style={styles.kw} numberOfLines={1}>{e.keyword}</Text>
+                      <Text style={styles.blockName} numberOfLines={1}>{e.name}</Text>
+                    </>
+                  )}
                 </PressRow>
               </View>
             ))}
@@ -94,7 +104,8 @@ function ReferenceList({ entries, live, categories, onNavigate }: {
   );
 }
 
-export function ManualContentsView({ onNavigate, twoColumn, initialQuery = "" }: {
+export function ManualContentsView({ manual = "program", onNavigate, twoColumn, initialQuery = "" }: {
+  manual?: ManualId;
   onNavigate: (t: DocTarget) => void;
   /** Chapters and reference side by side (desktop). */
   twoColumn?: boolean;
@@ -102,15 +113,16 @@ export function ManualContentsView({ onNavigate, twoColumn, initialQuery = "" }:
 }) {
   const [query, setQuery] = useState(initialQuery);
   const { entries, live, categories } = useReferenceList();
-  
-  const hits = useMemo(() => searchManual(query, entries), [query, entries]);
+  const view = useEditorView();
+  const gcode = manual === "gcode";
+  const hits = useMemo(() => searchManual(query, entries, manual), [query, entries, manual]);
   const searching = query.trim().length >= 2;
 
   const search = (
     <Input
       value={query}
       onChangeText={setQuery}
-      placeholder="Search the manual and instructions"
+      placeholder={gcode ? "Search the G-code manual" : "Search the manual and instructions"}
       icon={<Search size={16} color={colors.textFaint} />}
       clearable
       autoCorrect={false}
@@ -126,7 +138,7 @@ export function ManualContentsView({ onNavigate, twoColumn, initialQuery = "" }:
         {search}
         <SectionHeader title={`${hits.length} ${hits.length === 1 ? "result" : "results"}`} />
         {hits.length === 0 ? (
-          <EmptyState icon={<Search size={28} color={colors.textFaint} />} title="Nothing found" subtitle="Try a keyword such as MoveL, or a word like speed." />
+          <EmptyState icon={<Search size={28} color={colors.textFaint} />} title="Nothing found" subtitle={gcode ? "Try a code such as G2, or a word like feed." : "Try the name of a step, or a word like speed."} />
         ) : (
           <Card padded={false}>
             {hits.map((h, i) => (
@@ -141,7 +153,7 @@ export function ManualContentsView({ onNavigate, twoColumn, initialQuery = "" }:
                     : <FileText size={16} color={colors.textMuted} />}
                   <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
                     <Text style={styles.hitTitle} numberOfLines={1}>
-                      {h.kind === "chapter" && h.heading ? `${h.heading.text}` : h.title}
+                      {h.kind === "chapter" && h.heading ? `${h.heading.text}` : h.kind === "step" && view === "blocks" ? h.name : h.title}
                     </Text>
                     {h.kind === "chapter" && h.heading && <Text style={type.caption} numberOfLines={1}>{h.title}</Text>}
                     {!!h.snippet && <Text style={styles.snippet} numberOfLines={2}>{h.snippet}</Text>}
@@ -157,21 +169,21 @@ export function ManualContentsView({ onNavigate, twoColumn, initialQuery = "" }:
 
   const chaptersCol = (
     <View style={styles.col}>
-      <SectionHeader title="Chapters" icon={BookOpen} right={manual.version ? <Text style={type.caption}>{manual.version}</Text> : undefined} />
-      <ChapterList onNavigate={onNavigate} />
+      <SectionHeader title="Chapters" icon={BookOpen} right={manifest.version && !gcode ? <Text style={type.caption}>{manifest.version}</Text> : undefined} />
+      <ChapterList which={manual} onNavigate={onNavigate} />
     </View>
   );
   const refCol = (
     <View style={styles.col}>
-      <SectionHeader title="Instruction reference" icon={ListTree} />
-      <ReferenceList entries={entries} live={live} categories={categories} onNavigate={onNavigate} />
+      <SectionHeader title={view === "blocks" ? "Steps" : "Instruction reference"} icon={ListTree} right={<EditorModeToggle value={view} onChange={setEditorView} />} />
+      <ReferenceList entries={entries} blocks={view === "blocks"} live={live} categories={categories} onNavigate={onNavigate} />
     </View>
   );
 
   return (
     <View style={styles.root}>
       {search}
-      {twoColumn ? (
+      {gcode ? chaptersCol : twoColumn ? (
         <View style={styles.twoCol}>
           <View style={{ flex: 1, minWidth: 0 }}>{chaptersCol}</View>
           <View style={{ flex: 1, minWidth: 0 }}>{refCol}</View>

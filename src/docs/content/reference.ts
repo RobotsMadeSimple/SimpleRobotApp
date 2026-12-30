@@ -58,7 +58,7 @@ export const REFERENCE: RefEntry[] = [
     "category": "motion",
     "categoryLabel": "Motion",
     "syntax": [
-      "MoveL <target>[, speed=…][, blend=…][, offset=(…)][, profile=scurve][, until=…]"
+      "MoveL <target | x=…, y=…, z=…>[, speed=…][, blend=…][, offset=(…)][, profile=scurve][, until=…]"
     ],
     "description": "Move to a target in a straight line.",
     "params": [
@@ -70,8 +70,42 @@ export const REFERENCE: RefEntry[] = [
         "kind": "target",
         "value": "target",
         "expression": true,
-        "help": "A saved point, a $points[i] element, a template naming a point, a grid or stack cell — or nothing for the current position (use with offsets).",
-        "group": "Target"
+        "help": "A saved point, a $points[i] element, a template naming a point, a grid or stack cell, a position written out (x=100, y=100, z=100) — or nothing for the current position (use with offsets).",
+        "group": "Target",
+        "forms": [
+          {
+            "srs": "MoveL Pick1",
+            "text": "A saved point"
+          },
+          {
+            "srs": "MoveL grid Tray[1, 2]",
+            "text": "A grid cell by row and column, counted from 0"
+          },
+          {
+            "srs": "MoveL grid Tray[6]",
+            "text": "A grid cell by its number"
+          },
+          {
+            "srs": "MoveL stack Bins[0]",
+            "text": "A stack slot, counted from 0"
+          },
+          {
+            "srs": "MoveL x=250, y=40, z=120, rz=90",
+            "text": "A position. An axis left out stays where it is"
+          },
+          {
+            "srs": "MoveL $pick",
+            "text": "A point variable"
+          },
+          {
+            "srs": "MoveL $pts[$i]",
+            "text": "One point of a list"
+          },
+          {
+            "srs": "MoveL here, offset=(z=20)",
+            "text": "From where the robot is now"
+          }
+        ]
       },
       {
         "key": "speed",
@@ -335,7 +369,7 @@ export const REFERENCE: RefEntry[] = [
     "category": "motion",
     "categoryLabel": "Motion",
     "syntax": [
-      "MoveJ <target>[, speed=…][, offset=(…)][, profile=scurve][, until=…]"
+      "MoveJ <target | x=…, y=…, z=…>[, speed=…][, offset=(…)][, profile=scurve][, until=…]"
     ],
     "description": "Move to a target by joint interpolation.",
     "params": [
@@ -347,8 +381,42 @@ export const REFERENCE: RefEntry[] = [
         "kind": "target",
         "value": "target",
         "expression": true,
-        "help": "A saved point, a $points[i] element, a template naming a point, a grid or stack cell — or nothing for the current position (use with offsets).",
-        "group": "Target"
+        "help": "A saved point, a $points[i] element, a template naming a point, a grid or stack cell, a position written out (x=100, y=100, z=100) — or nothing for the current position (use with offsets).",
+        "group": "Target",
+        "forms": [
+          {
+            "srs": "MoveJ Pick1",
+            "text": "A saved point"
+          },
+          {
+            "srs": "MoveJ grid Tray[1, 2]",
+            "text": "A grid cell by row and column, counted from 0"
+          },
+          {
+            "srs": "MoveJ grid Tray[6]",
+            "text": "A grid cell by its number"
+          },
+          {
+            "srs": "MoveJ stack Bins[0]",
+            "text": "A stack slot, counted from 0"
+          },
+          {
+            "srs": "MoveJ x=250, y=40, z=120, rz=90",
+            "text": "A position. An axis left out stays where it is"
+          },
+          {
+            "srs": "MoveJ $pick",
+            "text": "A point variable"
+          },
+          {
+            "srs": "MoveJ $pts[$i]",
+            "text": "One point of a list"
+          },
+          {
+            "srs": "MoveJ here, offset=(z=20)",
+            "text": "From where the robot is now"
+          }
+        ]
       },
       {
         "key": "speed",
@@ -802,7 +870,7 @@ export const REFERENCE: RefEntry[] = [
         "when": "An expression does not parse (fatal)."
       }
     ],
-    "example": "var home: list record\nSavePosition $home, source=joints\nMoveJoints j1=90, j2=250, j3=120, j4=0, speed=50\nMoveJoints $home[0], j4=45, profile=scurve",
+    "example": "var $home: list[record]\n$home.append(hereJoints)\nMoveJoints j1=90, j2=250, j3=120, j4=0, speed=50\nMoveJoints $home[0], j4=45, profile=scurve",
     "exampleScreen": "screens/ref-MoveJoints.png",
     "seeAlso": [
       "MoveJ",
@@ -832,8 +900,42 @@ export const REFERENCE: RefEntry[] = [
         "kind": "target",
         "value": "target",
         "expression": true,
-        "help": "A saved point, a $points[i] element, a template naming a point, a grid or stack cell — or nothing for the current position (use with offsets).",
-        "group": "Target"
+        "help": "A saved point, a $points[i] element, a template naming a point, a grid or stack cell, a position written out (x=100, y=100, z=100) — or nothing for the current position (use with offsets).",
+        "group": "Target",
+        "forms": [
+          {
+            "srs": "JumpL Pick1, z=60",
+            "text": "A saved point"
+          },
+          {
+            "srs": "JumpL grid Tray[1, 2], z=60",
+            "text": "A grid cell by row and column, counted from 0"
+          },
+          {
+            "srs": "JumpL grid Tray[6], z=60",
+            "text": "A grid cell by its number"
+          },
+          {
+            "srs": "JumpL stack Bins[0], z=60",
+            "text": "A stack slot, counted from 0"
+          },
+          {
+            "srs": "JumpL (x=250, y=40, z=20, rz=90), z=60",
+            "text": "A position. An axis left out stays where it is"
+          },
+          {
+            "srs": "JumpL $pick, z=60",
+            "text": "A point variable"
+          },
+          {
+            "srs": "JumpL $pts[$i], z=60",
+            "text": "One point of a list"
+          },
+          {
+            "srs": "JumpL here, offset=(z=20), z=60",
+            "text": "From where the robot is now"
+          }
+        ]
       },
       {
         "key": "jumpZ",
@@ -1142,8 +1244,42 @@ export const REFERENCE: RefEntry[] = [
         "kind": "target",
         "value": "target",
         "expression": true,
-        "help": "A saved point, a $points[i] element, a template naming a point, a grid or stack cell — or nothing for the current position (use with offsets).",
-        "group": "Target"
+        "help": "A saved point, a $points[i] element, a template naming a point, a grid or stack cell, a position written out (x=100, y=100, z=100) — or nothing for the current position (use with offsets).",
+        "group": "Target",
+        "forms": [
+          {
+            "srs": "JumpJ Pick1, z=60",
+            "text": "A saved point"
+          },
+          {
+            "srs": "JumpJ grid Tray[1, 2], z=60",
+            "text": "A grid cell by row and column, counted from 0"
+          },
+          {
+            "srs": "JumpJ grid Tray[6], z=60",
+            "text": "A grid cell by its number"
+          },
+          {
+            "srs": "JumpJ stack Bins[0], z=60",
+            "text": "A stack slot, counted from 0"
+          },
+          {
+            "srs": "JumpJ (x=250, y=40, z=20, rz=90), z=60",
+            "text": "A position. An axis left out stays where it is"
+          },
+          {
+            "srs": "JumpJ $pick, z=60",
+            "text": "A point variable"
+          },
+          {
+            "srs": "JumpJ $pts[$i], z=60",
+            "text": "One point of a list"
+          },
+          {
+            "srs": "JumpJ here, offset=(z=20), z=60",
+            "text": "From where the robot is now"
+          }
+        ]
       },
       {
         "key": "jumpZ",
@@ -1419,8 +1555,42 @@ export const REFERENCE: RefEntry[] = [
         "kind": "target",
         "value": "target",
         "expression": true,
-        "help": "A saved point, a $points[i] element, a template naming a point, a grid or stack cell — or nothing for the current position (use with offsets).",
-        "group": "Target"
+        "help": "A saved point, a $points[i] element, a template naming a point, a grid or stack cell, a position written out (x=100, y=100, z=100) — or nothing for the current position (use with offsets).",
+        "group": "Target",
+        "forms": [
+          {
+            "srs": "MoveC Pick1, via=Pick2",
+            "text": "A saved point"
+          },
+          {
+            "srs": "MoveC grid Tray[1, 2], via=Pick2",
+            "text": "A grid cell by row and column, counted from 0"
+          },
+          {
+            "srs": "MoveC grid Tray[6], via=Pick2",
+            "text": "A grid cell by its number"
+          },
+          {
+            "srs": "MoveC stack Bins[0], via=Pick2",
+            "text": "A stack slot, counted from 0"
+          },
+          {
+            "srs": "MoveC x=250, y=40, z=120, rz=90, via=Pick2",
+            "text": "A position. An axis left out stays where it is"
+          },
+          {
+            "srs": "MoveC $pick, via=Pick2",
+            "text": "A point variable"
+          },
+          {
+            "srs": "MoveC $pts[$i], via=Pick2",
+            "text": "One point of a list"
+          },
+          {
+            "srs": "MoveC here, offset=(z=20), via=Pick2",
+            "text": "From where the robot is now"
+          }
+        ]
       },
       {
         "key": "via",
@@ -1938,6 +2108,191 @@ export const REFERENCE: RefEntry[] = [
     "chapter": "motion"
   },
   {
+    "type": "GcodeProgram",
+    "keyword": "GcodeProgram",
+    "aliases": [],
+    "name": "G-code Program",
+    "category": "motion",
+    "categoryLabel": "Motion",
+    "syntax": [
+      "GcodeProgram \"<file>\"[, zero=robot|current][, local=…][, a=tool|joint4|aux][, $aux.<device>.<axis>]",
+      "GcodeProgram text=\"…\""
+    ],
+    "description": "Run G-code from an uploaded file, or typed into the step.",
+    "params": [
+      {
+        "key": "gcodeFile",
+        "label": "File",
+        "inText": "position 1",
+        "type": "Text",
+        "kind": "text",
+        "value": "text",
+        "help": "A file uploaded on the G-code Files page.",
+        "group": "G-code"
+      },
+      {
+        "key": "gcodeText",
+        "label": "G-code",
+        "inText": "text=",
+        "type": "Text",
+        "kind": "text",
+        "value": "text",
+        "help": "Used when no file is set.",
+        "group": "G-code"
+      },
+      {
+        "key": "gcodeZero",
+        "label": "Zero",
+        "inText": "zero=",
+        "type": "Option",
+        "kind": "enum",
+        "value": "active | robot | local | current",
+        "default": "active",
+        "options": [
+          {
+            "value": "active",
+            "label": "Active local frame, else the robot's zero"
+          },
+          {
+            "value": "robot",
+            "label": "The robot's zero"
+          },
+          {
+            "value": "local",
+            "label": "A local frame"
+          },
+          {
+            "value": "current",
+            "label": "Where the tool is when the step starts"
+          }
+        ],
+        "help": "Where the file's X0 Y0 Z0 is. Naming a local frame is enough to use it.",
+        "group": "Zero"
+      },
+      {
+        "key": "localId",
+        "label": "Local frame",
+        "inText": "local=",
+        "type": "Local frame",
+        "kind": "localRef",
+        "value": "local name",
+        "help": "The frame the G-code's zero sits on.",
+        "group": "Zero"
+      },
+      {
+        "key": "gcodeAxis",
+        "label": "A Axis",
+        "inText": "a=",
+        "type": "Option",
+        "kind": "enum",
+        "value": "default | tool | joint4 | aux",
+        "default": "default",
+        "options": [
+          {
+            "value": "default",
+            "label": "The robot's setting"
+          },
+          {
+            "value": "tool",
+            "label": "The tool"
+          },
+          {
+            "value": "joint4",
+            "label": "Joint 4, as an axis of its own"
+          },
+          {
+            "value": "aux",
+            "label": "An auxiliary axis"
+          }
+        ],
+        "help": "What the file's A (or C) drives.",
+        "group": "A Axis"
+      },
+      {
+        "key": "auxDeviceId",
+        "label": "Device",
+        "inText": "device=",
+        "type": "Device",
+        "kind": "deviceRef",
+        "value": "device name",
+        "showIf": {
+          "field": "gcodeAxis",
+          "in": [
+            "aux"
+          ]
+        },
+        "help": "The aux IO card.",
+        "group": "A Axis"
+      },
+      {
+        "key": "auxAxisIndex",
+        "label": "Axis",
+        "inText": "axis=",
+        "type": "Integer",
+        "kind": "integer",
+        "value": "number",
+        "default": "0",
+        "min": 0,
+        "showIf": {
+          "field": "gcodeAxis",
+          "in": [
+            "aux"
+          ]
+        },
+        "help": "An axis set up as Rotary (A in degrees) or Linear (A in mm).",
+        "group": "A Axis"
+      }
+    ],
+    "notes": [
+      "Runs G-code from a file on the robot, or typed into the step with `text=`. The [G-code manual](#gcode) lists the codes and explains zero, speed and corners.",
+      "The whole file is checked before the first move: a line that is not supported stops the step without moving. A point out of reach is found when the run gets to it.",
+      "`zero=` or `local=` says where the file's X0 Y0 Z0 is. The zero is fixed when the step starts.",
+      "`a=` says what an A in the file drives: the tool, joint 4 as an axis of its own, or an auxiliary axis (`$aux.Aux_Stepper.0`). Left out, the robot's own setting is used.",
+      "Each line of the file counts as a step in the program's progress. Run from step cannot start inside it."
+    ],
+    "errors": [
+      {
+        "code": "gcodeInvalid",
+        "label": "G-code can't be run",
+        "catchable": true,
+        "when": "The file does not exist, or a line is not supported (catchable)."
+      },
+      {
+        "code": "outOfReach",
+        "label": "Target out of reach",
+        "catchable": true,
+        "when": "The target cannot be reached — no inverse kinematics solution, or a joint would be outside its soft limits. Checked before the robot moves; catchable."
+      },
+      {
+        "code": "motionFault",
+        "label": "Motion fault",
+        "catchable": false,
+        "when": "The motion system reports a fault (fatal)."
+      },
+      {
+        "code": "jointLimit",
+        "label": "Joint limit",
+        "catchable": false,
+        "when": "A joint crosses its soft limit while the robot moves (fatal)."
+      },
+      {
+        "code": "driverDisconnected",
+        "label": "Driver disconnected",
+        "catchable": false,
+        "when": "The motor driver is not connected (fatal)."
+      }
+    ],
+    "example": "GcodeProgram \"bracket.nc\", local=Fixture1",
+    "exampleScreen": "screens/ref-GcodeProgram.png",
+    "seeAlso": [
+      "CncProgram",
+      "MoveL",
+      "SetLocal"
+    ],
+    "background": false,
+    "chapter": "motion"
+  },
+  {
     "type": "SavePosition",
     "keyword": "SavePosition",
     "aliases": [],
@@ -1945,52 +2300,14 @@ export const REFERENCE: RefEntry[] = [
     "category": "motion",
     "categoryLabel": "Motion",
     "syntax": [
-      "SavePosition $<list>[, mode=replace|append|insert|set][, index=…][, source=actual|target|joints]",
-      "SavePosition point <name>"
+      "SavePosition <point>[, source=target]"
     ],
-    "description": "Store the current position (or joint values) in a list or a saved point.",
+    "description": "Save the robot's current position to a saved point.",
     "params": [
-      {
-        "key": "savePositionTo",
-        "label": "Save to",
-        "inText": "to=",
-        "type": "Option",
-        "kind": "enum",
-        "value": "variable | point",
-        "default": "variable",
-        "options": [
-          {
-            "value": "variable",
-            "label": "List variable"
-          },
-          {
-            "value": "point",
-            "label": "Saved point"
-          }
-        ],
-        "help": "",
-        "group": "Destination"
-      },
-      {
-        "key": "variableName",
-        "label": "List variable",
-        "inText": "position 1",
-        "type": "List variable",
-        "kind": "listVar",
-        "value": "$list",
-        "showIf": {
-          "field": "savePositionTo",
-          "in": [
-            "variable"
-          ]
-        },
-        "help": "A Points list for a position; an Objects list (fields j1…j4) for joint values.",
-        "group": "Destination"
-      },
       {
         "key": "pointId",
         "label": "Saved point",
-        "inText": "point=",
+        "inText": "position 1",
         "type": "Point",
         "kind": "pointRef",
         "value": "point name",
@@ -2000,61 +2317,7 @@ export const REFERENCE: RefEntry[] = [
             "point"
           ]
         },
-        "help": "Overwritten (or created) with the current position; recorded in the points history.",
-        "group": "Destination"
-      },
-      {
-        "key": "savePositionMode",
-        "label": "Mode",
-        "inText": "mode=",
-        "type": "Option",
-        "kind": "enum",
-        "value": "replace | append | insert | set",
-        "default": "replace",
-        "options": [
-          {
-            "value": "replace",
-            "label": "Replace the list"
-          },
-          {
-            "value": "append",
-            "label": "Append"
-          },
-          {
-            "value": "insert",
-            "label": "Insert at index"
-          },
-          {
-            "value": "set",
-            "label": "Set at index"
-          }
-        ],
-        "showIf": {
-          "field": "savePositionTo",
-          "in": [
-            "variable"
-          ]
-        },
-        "help": "",
-        "group": "Destination"
-      },
-      {
-        "key": "savePositionIndex",
-        "label": "Index",
-        "inText": "index=",
-        "type": "Integer",
-        "kind": "integer",
-        "value": "number or (expr)",
-        "min": 0,
-        "expression": true,
-        "showIf": {
-          "field": "savePositionMode",
-          "in": [
-            "insert",
-            "set"
-          ]
-        },
-        "help": "",
+        "help": "Overwritten (or created) with the position; recorded in the points history.",
         "group": "Destination"
       },
       {
@@ -2079,30 +2342,108 @@ export const REFERENCE: RefEntry[] = [
             "label": "Joint values (j1…j4)"
           }
         ],
-        "help": "Joint values go into an Objects list as {j1, j2, j3, j4} — what Move to Joints and poseOf() read.",
+        "help": "joints is only for the older form that saves to a variable.",
+        "group": "Destination"
+      },
+      {
+        "key": "savePositionTo",
+        "label": "Save to",
+        "inText": "to=",
+        "type": "Option",
+        "kind": "enum",
+        "value": "point | variable",
+        "default": "variable",
+        "options": [
+          {
+            "value": "point",
+            "label": "Saved point"
+          },
+          {
+            "value": "variable",
+            "label": "Variable"
+          }
+        ],
+        "help": "variable is the older form; use Set Variable or List with here instead.",
+        "group": "Destination"
+      },
+      {
+        "key": "variableName",
+        "label": "Variable",
+        "inText": "var=",
+        "type": "List variable",
+        "kind": "listVar",
+        "value": "$list",
+        "showIf": {
+          "field": "savePositionTo",
+          "in": [
+            "variable"
+          ]
+        },
+        "help": "One point or a Points list for a position; an Objects list (fields j1…j4) for joint values.",
+        "group": "Destination"
+      },
+      {
+        "key": "savePositionMode",
+        "label": "List action",
+        "inText": "mode=",
+        "type": "Option",
+        "kind": "enum",
+        "value": "append | insert | set | replace",
+        "default": "replace",
+        "options": [
+          {
+            "value": "append",
+            "label": "Append"
+          },
+          {
+            "value": "insert",
+            "label": "Insert at index"
+          },
+          {
+            "value": "set",
+            "label": "Set at index"
+          },
+          {
+            "value": "replace",
+            "label": "Replace the list"
+          }
+        ],
+        "showIf": {
+          "field": "savePositionTo",
+          "in": [
+            "variable"
+          ]
+        },
+        "help": "Only for a list; one point is always replaced.",
+        "group": "Destination"
+      },
+      {
+        "key": "savePositionIndex",
+        "label": "Index",
+        "inText": "index=",
+        "type": "Integer",
+        "kind": "integer",
+        "value": "number or (expr)",
+        "min": 0,
+        "expression": true,
+        "showIf": {
+          "field": "savePositionMode",
+          "in": [
+            "insert",
+            "set"
+          ]
+        },
+        "help": "",
         "group": "Destination"
       }
     ],
     "notes": [
       "Stores where the robot is (\"Here\"), expressed in the program's active local frame, so a later move under the same local lands on the same spot.",
-      "Into a Points list: `mode=replace` (the list becomes exactly this pose), `append`, `insert` or `set` (at `index=`). A list that does not exist is created.",
-      "`SavePosition point <name>` overwrites a saved point (or creates it); the change is recorded in the points history.",
-      "`source=target` stores the last commanded target instead of the measured position.",
-      "`source=joints` stores the joint values instead, as one element `{j1, j2, j3, j4}` of an Objects list — what Move to Joints and `poseOf()` read. Joint values cannot go into a saved point."
+      "The saved point is overwritten (or created), and the change is recorded in the points history.",
+      "`source=target` stores the last commanded position instead of the measured one.",
+      "For a variable, use Set Variable with the robot's position: `$pick = here`, or `$pts.append(here)` for a list."
     ],
     "errors": [
-      {
-        "code": "indexOutOfRange",
-        "label": "List index out of range",
-        "catchable": true,
-        "when": "`index=` is outside the list (catchable)."
-      },
-      {
-        "code": "badListOperation",
-        "label": "List step does not fit the list",
-        "catchable": false,
-        "when": "The variable is not a Points list (fatal)."
-      },
       {
         "code": "pointNotFound",
         "label": "Point not found",
@@ -2110,9 +2451,10 @@ export const REFERENCE: RefEntry[] = [
         "when": "A point linked by id no longer exists."
       }
     ],
-    "example": "var taught: list point\nSavePosition $taught, mode=append\nSavePosition point Pick1",
+    "example": "SavePosition Pick1",
     "exampleScreen": "screens/ref-SavePosition.png",
     "seeAlso": [
+      "SetVariable",
       "ListOp",
       "MoveL"
     ],
@@ -2534,7 +2876,7 @@ export const REFERENCE: RefEntry[] = [
         "when": "An expression does not parse (fatal)."
       }
     ],
-    "example": "var count = 0\nif $count >= 12\n  status \"Tray full\"\nelif $count > 8\n  status warning \"Almost full\"\nelse\n  $count = $count + 1\nend",
+    "example": "var $count = 0\nif $count >= 12\n  status \"Tray full\"\nelif $count > 8\n  status warning \"Almost full\"\nelse\n  $count = $count + 1\nend",
     "exampleScreen": "screens/ref-IfCondition.png",
     "seeAlso": [
       "Switch",
@@ -2586,7 +2928,7 @@ export const REFERENCE: RefEntry[] = [
         "when": "An expression does not parse (fatal)."
       }
     ],
-    "example": "var grade = 1\nswitch $grade\ncase 1\n  MoveL Place1\ncase 2, 3\n  MoveL stack Bins[0]\ndefault\n  raise \"Unknown grade {$grade}\"\nend",
+    "example": "var $grade = 1\nswitch $grade\ncase 1\n  MoveL Place1\ncase 2, 3\n  MoveL stack Bins[0]\ndefault\n  raise \"Unknown grade {$grade}\"\nend",
     "exampleScreen": "screens/ref-Switch.png",
     "seeAlso": [
       "IfCondition"
@@ -2741,7 +3083,7 @@ export const REFERENCE: RefEntry[] = [
         "when": "An expression does not parse (fatal)."
       }
     ],
-    "example": "var vals: list number = (1, 2, 3)\nvar sum = 0\nrepeat 3 as $i\n  MoveL grid Tray[$i], offset=(z=10)\nend\nfor $v, $i in $vals\n  $sum = $sum + $v\nend\nwhile $stb.in1 == 0\n  Wait 10ms\nend",
+    "example": "var $vals: list[number] = [1, 2, 3]\nvar $sum = 0\nrepeat 3 as $i\n  MoveL grid Tray[$i], offset=(z=10)\nend\nfor $v, $i in $vals\n  $sum = $sum + $v\nend\nwhile $stb.in1 == 0\n  Wait 10ms\nend",
     "exampleScreen": "screens/ref-Loop.png",
     "seeAlso": [
       "LoopControl",
@@ -2808,7 +3150,7 @@ export const REFERENCE: RefEntry[] = [
     "category": "flow",
     "categoryLabel": "Logic & Flow",
     "syntax": [
-      "try [retry=…][, delay=…] … [catch [$msg][, code=$code][, only=(…)] …] end"
+      "try [retry=…][, delay=…] … [catch [$msg][, code=$code][, only=[…]] …] end"
     ],
     "description": "Run steps; on a runtime error retry them or run the catch steps.",
     "params": [
@@ -2843,7 +3185,7 @@ export const REFERENCE: RefEntry[] = [
         "inText": "only=",
         "type": "Text list",
         "kind": "textList",
-        "value": "(a, b, …)",
+        "value": "[a, b, …]",
         "options": [
           {
             "value": "waitTimeout",
@@ -2902,6 +3244,34 @@ export const REFERENCE: RefEntry[] = [
             "label": "Target out of reach"
           },
           {
+            "value": "conveyorWindow",
+            "label": "Conveyor part left the window"
+          },
+          {
+            "value": "conveyorTimeout",
+            "label": "No conveyor part in time"
+          },
+          {
+            "value": "conveyorSpeed",
+            "label": "Conveyor too fast to track"
+          },
+          {
+            "value": "siloNotHomed",
+            "label": "Silo not homed"
+          },
+          {
+            "value": "siloEmpty",
+            "label": "Silo empty"
+          },
+          {
+            "value": "siloFull",
+            "label": "Silo full"
+          },
+          {
+            "value": "gcodeInvalid",
+            "label": "G-code can't be run"
+          },
+          {
             "value": "userError",
             "label": "Raised error"
           }
@@ -2933,11 +3303,11 @@ export const REFERENCE: RefEntry[] = [
     "notes": [
       "When a step inside the body fails with a catchable code — at any depth, including called routines — the body is abandoned; while retries are left it runs again from the top after `delay=`; then the message and code go into the catch variables and the catch steps run.",
       "An empty catch ignores the error. The program continues after the Try either way.",
-      "`only=(…)` limits which codes are caught; others go to the next enclosing Try. A failure inside the catch also goes outward.",
+      "`only=[…]` limits which codes are caught; others go to the next enclosing Try. A failure inside the catch also goes outward.",
       "Fatal codes (motion faults, e-stop, user stop, unknown variables, syntax errors) are never caught."
     ],
     "errors": [],
-    "example": "var msg: string\nvar code: string\ntry retry=2, delay=500ms\n  Wait until $stb.in1, timeout=2s, onTimeout=error\ncatch $msg, code=$code\n  status warning \"Gave up: {$msg}\"\nend",
+    "example": "var $msg: string\nvar $code: string\ntry retry=2, delay=500ms\n  Wait until $stb.in1, timeout=2s, onTimeout=error\ncatch $msg, code=$code\n  status warning \"Gave up: {$msg}\"\nend",
     "exampleScreen": "screens/ref-Try.png",
     "seeAlso": [
       "RaiseError",
@@ -2993,7 +3363,7 @@ export const REFERENCE: RefEntry[] = [
         "when": "The default code — or any identifier you give with `code=`."
       }
     ],
-    "example": "var count = 0\nif $count == 0\n  raise \"No parts found\", code=noParts\nend",
+    "example": "var $count = 0\nif $count == 0\n  raise \"No parts found\", code=noParts\nend",
     "exampleScreen": "screens/ref-RaiseError.png",
     "seeAlso": [
       "Try",
@@ -3065,7 +3435,7 @@ export const REFERENCE: RefEntry[] = [
         "when": "An expression does not parse (fatal)."
       }
     ],
-    "example": "var ok: bool = off\ncall PickPart(slot=3), out picked=$ok",
+    "example": "var $ok: bool = off\ncall PickPart(slot=3), out picked=$ok",
     "exampleScreen": "screens/ref-CallRoutine.png",
     "seeAlso": [
       "Return"
@@ -3125,7 +3495,7 @@ export const REFERENCE: RefEntry[] = [
       "Finishes the program with Complete from any depth (loops, routines, Try), with the message as the final status text. A background program ends only itself."
     ],
     "errors": [],
-    "example": "var count = 0\nexit \"Done after {$count} parts\"",
+    "example": "var $count = 0\nexit \"Done after {$count} parts\"",
     "exampleScreen": "screens/ref-EndProgram.png",
     "seeAlso": [
       "Return",
@@ -3293,9 +3663,10 @@ export const REFERENCE: RefEntry[] = [
     "category": "variables",
     "categoryLabel": "Variables & Timing",
     "syntax": [
-      "$<name> = <expression | \"template\">"
+      "$<name> = <expression | \"template\" | point>",
+      "$<point>.x = …"
     ],
-    "description": "Assign a value or expression to a variable.",
+    "description": "Set a variable to a value, an expression or a position.",
     "params": [
       {
         "key": "variableName",
@@ -3317,14 +3688,15 @@ export const REFERENCE: RefEntry[] = [
         "value": "expression",
         "required": true,
         "expression": true,
-        "help": "An expression; a template for a text variable.",
+        "help": "An expression; a template for a text variable; for a point: here, lastTarget, another point ($p, $pts[$i]), poseOf(…) or a saved point's name.",
         "group": "Variable"
       }
     ],
     "notes": [
       "Evaluates the expression and stores it. A text variable takes a template in quotes: `$label = \"Bin {$i}\"`.",
       "Comparisons yield 1 / 0, so they can be stored in a boolean directly.",
-      "Properties (`$robot.x`…), IO names and computed variables cannot be assigned."
+      "Properties (`$robot.x`…), IO names and computed variables cannot be assigned.",
+      "A point variable takes `here` (the robot's position when the step runs), `lastTarget`, a saved point or another point."
     ],
     "errors": [
       {
@@ -3346,7 +3718,7 @@ export const REFERENCE: RefEntry[] = [
         "when": "An expression does not parse (fatal)."
       }
     ],
-    "example": "var count = 0\nvar label: string\n$count = $count + 1\n$label = \"Bin {$count}\"",
+    "example": "var $count = 0\nvar $label: string\n$count = $count + 1\n$label = \"Bin {$count}\"",
     "exampleScreen": "screens/ref-SetVariable.png",
     "seeAlso": [
       "ListOp"
@@ -3358,7 +3730,7 @@ export const REFERENCE: RefEntry[] = [
     "type": "ListOp",
     "keyword": "$",
     "aliases": [],
-    "name": "List",
+    "name": "Set Variable (List)",
     "category": "variables",
     "categoryLabel": "Variables & Timing",
     "syntax": [
@@ -3464,7 +3836,7 @@ export const REFERENCE: RefEntry[] = [
             "set"
           ]
         },
-        "help": "For Number and Boolean lists — or a whole value for Points / Objects lists: $pts[i], poseOf(…), jointsOf(…).",
+        "help": "For Number and Boolean lists — or a whole value for Points / Objects lists: here, lastTarget, hereJoints, $pts[i], poseOf(…), jointsOf(…).",
         "group": "List"
       },
       {
@@ -3537,7 +3909,8 @@ export const REFERENCE: RefEntry[] = [
       }
     ],
     "notes": [
-      "Number / Boolean lists take a value; Point / Record lists take fields (`x=…, y=…`). `$pts.append()` with no fields appends the current position.",
+      "In Blocks this is the Set Variable block with a list chosen; it starts on Append.",
+      "Number / Boolean lists take a value; Point / Record lists take fields (`x=…, y=…`) or a whole value: `here` (the robot's position), `$pts[$i]`, `poseOf(…)`, or `hereJoints` for an Objects list.",
       "Everything is evaluated before the list changes, so a failing step leaves the list as it was. The declared list is never changed — a re-run starts from it."
     ],
     "errors": [
@@ -3566,7 +3939,7 @@ export const REFERENCE: RefEntry[] = [
         "when": "An expression does not parse (fatal)."
       }
     ],
-    "example": "var vals: list number\nvar pts: list point\n$vals.append(5)\n$vals.sort(by=value, desc)\n$pts.append(x=$robot.x, y=$robot.y, z=50)\n$pts[0].z = 30",
+    "example": "var $vals: list[number]\nvar $pts: list[point]\n$vals.append(5)\n$vals.sort(by=value, desc)\n$pts.append(here)\n$pts[0].z = 30",
     "exampleScreen": "screens/ref-ListOp.png",
     "seeAlso": [
       "SetVariable",
@@ -3630,7 +4003,7 @@ export const REFERENCE: RefEntry[] = [
       "A stopwatch variable holds elapsed milliseconds while it runs; `stop` freezes it, `reset` sets it to 0."
     ],
     "errors": [],
-    "example": "var lap: stopwatch\nstopwatch start $lap\nMoveL Pick1\nstopwatch stop $lap\nstatus \"Move took {$lap} ms\"",
+    "example": "var $lap: stopwatch\nstopwatch start $lap\nMoveL Pick1\nstopwatch stop $lap\nstatus \"Move took {$lap} ms\"",
     "exampleScreen": "screens/ref-StopwatchControl.png",
     "seeAlso": [
       "Wait"
@@ -3795,7 +4168,7 @@ export const REFERENCE: RefEntry[] = [
         "when": "An expression does not parse (fatal)."
       }
     ],
-    "example": "var late: bool = off\nWait 250ms\nWait until $stb.in1 == 1, timeout=5s, timedOut=$late",
+    "example": "var $late: bool = off\nWait 250ms\nWait until $stb.in1 == 1, timeout=5s, timedOut=$late",
     "exampleScreen": "screens/ref-Wait.png",
     "seeAlso": [
       "Try",
@@ -3812,7 +4185,7 @@ export const REFERENCE: RefEntry[] = [
     "category": "io",
     "categoryLabel": "I/O & Aux Axes",
     "syntax": [
-      "SetOutput <stb|relay|io> [<device>] <number> <on|off|toggle|(expr)>[, pulse=…][, blocking=on]"
+      "SetOutput <$io.<device>.<output>|stb <number>|relay <number>> <on|off|toggle|(expr)>[, pulse=…][, blocking=on]"
     ],
     "description": "Turn a digital output on or off, toggle it or pulse it.",
     "params": [
@@ -3952,7 +4325,7 @@ export const REFERENCE: RefEntry[] = [
         "when": "An expression does not parse (fatal)."
       }
     ],
-    "example": "SetOutput stb 1 on\nSetOutput relay 2 on, pulse=250ms, blocking=on\nSetOutput io Arduino_Nano 7 toggle",
+    "example": "SetOutput stb 1 on\nSetOutput relay 2 on, pulse=250ms, blocking=on\nSetOutput $io.Arduino_Nano.Output_1 toggle",
     "exampleScreen": "screens/ref-SetOutput.png",
     "seeAlso": [
       "Wait"
@@ -3968,7 +4341,7 @@ export const REFERENCE: RefEntry[] = [
     "category": "io",
     "categoryLabel": "I/O & Aux Axes",
     "syntax": [
-      "Tare device=…, pin=…"
+      "Tare $io.<device>.<load cell>"
     ],
     "description": "Zero a load cell.",
     "params": [
@@ -3998,7 +4371,7 @@ export const REFERENCE: RefEntry[] = [
       "Zeroes a load cell: its current raw reading becomes the tare offset."
     ],
     "errors": [],
-    "example": "Tare device=Arduino_Nano, pin=2",
+    "example": "Tare $io.Arduino_Nano.Load_Cell",
     "exampleScreen": "screens/ref-Tare.png",
     "seeAlso": [
       "ReadLoadCell"
@@ -4014,7 +4387,7 @@ export const REFERENCE: RefEntry[] = [
     "category": "io",
     "categoryLabel": "I/O & Aux Axes",
     "syntax": [
-      "ReadLoadCell $<var>, device=…, pin=…[, unit=g]"
+      "ReadLoadCell $<var>, $io.<device>.<load cell>[, unit=g]"
     ],
     "description": "Read a load cell into a variable.",
     "params": [
@@ -4088,7 +4461,7 @@ export const REFERENCE: RefEntry[] = [
       "Reads the calibrated weight into a variable in the chosen unit (grams by default). In expressions a load cell can also be read live as `$io.<device>.<pin name>` (grams)."
     ],
     "errors": [],
-    "example": "var grams = 0\nReadLoadCell $grams, device=Arduino_Nano, pin=2, unit=g",
+    "example": "var $grams = 0\nReadLoadCell $grams, $io.Arduino_Nano.Load_Cell, unit=g",
     "exampleScreen": "screens/ref-ReadLoadCell.png",
     "seeAlso": [
       "Tare",
@@ -4105,9 +4478,9 @@ export const REFERENCE: RefEntry[] = [
     "category": "io",
     "categoryLabel": "I/O & Aux Axes",
     "syntax": [
-      "StartRecording $<list>, device=…, pin=…"
+      "StartRecording $<list>, value=<expression>[, every=100ms]"
     ],
-    "description": "Record a load cell into a list variable.",
+    "description": "Add a value to a list at an interval, while the program goes on.",
     "params": [
       {
         "key": "recordVariableName",
@@ -4117,7 +4490,32 @@ export const REFERENCE: RefEntry[] = [
         "kind": "listVar",
         "value": "$list",
         "required": true,
-        "help": "",
+        "help": "Samples are added at its end. An Objects list gets {t, v}: t is the milliseconds since the recording started, v the value.",
+        "group": "Recording"
+      },
+      {
+        "key": "recordValueExpr",
+        "label": "Value",
+        "inText": "value=",
+        "type": "Expression",
+        "kind": "expr",
+        "value": "expression",
+        "expression": true,
+        "help": "A variable, an input or any expression, read again for every sample. Into a Points list: here, or another whole position.",
+        "group": "Recording"
+      },
+      {
+        "key": "recordIntervalMs",
+        "label": "Interval",
+        "inText": "every=",
+        "type": "Integer",
+        "kind": "integer",
+        "value": "duration (500ms, 2s)",
+        "unit": "ms",
+        "default": "100",
+        "min": 0,
+        "expression": true,
+        "help": "Time between samples.",
         "group": "Recording"
       },
       {
@@ -4143,10 +4541,33 @@ export const REFERENCE: RefEntry[] = [
       }
     ],
     "notes": [
-      "Starts capturing a load cell. The samples arrive in the list when Stop Recording runs, as records `{t, v, r}`. The recording also shows in the app's Recordings browser."
+      "The value is read once at the start and then every `every=` milliseconds (100 when left out), while the program goes on with its next steps. It can be a variable, an input, a property or any expression.",
+      "Samples are added at the end of the list, so clear it first to start afresh: `$samples.clear()`. The program can read them while it records.",
+      "What is added depends on the list. `list[record]`: `{t, v}`, `t` the milliseconds since the start and `v` the value. `list[number]` and `list[bool]`: the value. `list[point]`: a position, with `value=here` or another whole position.",
+      "It ends with Stop Recording, when the program ends, or at 100,000 samples. Nothing is added while the program is paused. The time between samples can be about 10 ms off; `t` is the real time.",
+      "A sensor is a value like any other: `value=$io.Arduino_Nano.Load_Cell` records a load cell in grams, `value=$aux.Aux_Stepper.0.position` an axis."
     ],
-    "errors": [],
-    "example": "var rec: list record\nStartRecording $rec, device=Arduino_Nano, pin=2\nMoveL Pick1, offset=(z=-5)\nStopRecording device=Arduino_Nano, pin=2",
+    "errors": [
+      {
+        "code": "badListOperation",
+        "label": "List step does not fit the list",
+        "catchable": false,
+        "when": "The value does not fit the list, for example a number for a Points list."
+      },
+      {
+        "code": "unknownVariable",
+        "label": "Unknown variable",
+        "catchable": false,
+        "when": "An expression names a variable that does not exist (fatal)."
+      },
+      {
+        "code": "expressionSyntax",
+        "label": "Expression error",
+        "catchable": false,
+        "when": "An expression does not parse (fatal)."
+      }
+    ],
+    "example": "var $samples: list[record]\nStartRecording $samples, value=$robot.z, every=50ms\nMoveL Pick1, speed=20\nStopRecording $samples",
     "exampleScreen": "screens/ref-StartRecording.png",
     "seeAlso": [
       "StopRecording",
@@ -4163,10 +4584,20 @@ export const REFERENCE: RefEntry[] = [
     "category": "io",
     "categoryLabel": "I/O & Aux Axes",
     "syntax": [
-      "StopRecording device=…, pin=…"
+      "StopRecording [$<list>]"
     ],
-    "description": "Stop a recording and store its samples.",
+    "description": "Stop a recording.",
     "params": [
+      {
+        "key": "recordVariableName",
+        "label": "List",
+        "inText": "position 1",
+        "type": "List variable",
+        "kind": "listVar",
+        "value": "$list",
+        "help": "The list being recorded into. Empty stops every recording of this program.",
+        "group": "Recording"
+      },
       {
         "key": "loadCellDeviceId",
         "label": "Device",
@@ -4193,10 +4624,11 @@ export const REFERENCE: RefEntry[] = [
       "Stops the recording this program started on that load cell and fills its list variable."
     ],
     "errors": [],
-    "example": "StopRecording device=Arduino_Nano, pin=2",
+    "example": "var $samples: list[number]\nStartRecording $samples, value=$stb.in1\nWait 2s\nStopRecording $samples",
     "exampleScreen": "screens/ref-StopRecording.png",
     "seeAlso": [
-      "StartRecording"
+      "StartRecording",
+      "ExportData"
     ],
     "background": true,
     "chapter": "io"
@@ -4261,7 +4693,7 @@ export const REFERENCE: RefEntry[] = [
       "The path is a template (`{$time_ms}` etc.); a relative path is relative to the controller's folder. Missing folders are created."
     ],
     "errors": [],
-    "example": "var grams = 0\nvar rec: list record\nExportData csv \"logs/run-{$time_ms}.csv\"\n  \"weight\" = $grams\n  \"series\" = list $rec\nend",
+    "example": "var $grams = 0\nvar $rec: list[record]\nExportData csv \"logs/run-{$time_ms}.csv\"\n  \"weight\" = $grams\n  \"series\" = list $rec\nend",
     "exampleScreen": "screens/ref-ExportData.png",
     "seeAlso": [
       "StartRecording",
@@ -4271,6 +4703,103 @@ export const REFERENCE: RefEntry[] = [
     "chapter": "comms"
   },
   {
+    "type": "SerialCommand",
+    "keyword": "SerialCommand",
+    "aliases": [],
+    "name": "Send Serial Command",
+    "category": "io",
+    "categoryLabel": "I/O & Aux Axes",
+    "syntax": [
+      "SerialCommand device=…[, command=…|text=\"…\"][, reply=on, into=$<var>][, timeout=…]"
+    ],
+    "description": "Send a command to a serial device, optionally waiting for a reply.",
+    "params": [
+      {
+        "key": "serialDeviceId",
+        "label": "Device",
+        "inText": "position 1",
+        "type": "Device",
+        "kind": "deviceRef",
+        "value": "device name",
+        "required": true,
+        "help": "The serial device to send to.",
+        "group": "Serial"
+      },
+      {
+        "key": "serialCommandId",
+        "label": "Saved command",
+        "inText": "command=",
+        "type": "Text",
+        "kind": "text",
+        "value": "text",
+        "help": "A saved command's id. Leave empty to send raw text instead.",
+        "group": "Serial"
+      },
+      {
+        "key": "serialText",
+        "label": "Text",
+        "inText": "text=",
+        "type": "Template",
+        "kind": "template",
+        "value": "\"text {$var}\"",
+        "help": "Raw line to send when no saved command is chosen. Supports {{expression}} interpolation.",
+        "group": "Serial"
+      },
+      {
+        "key": "serialExpectReply",
+        "label": "Wait for reply",
+        "inText": "reply=",
+        "type": "Boolean",
+        "kind": "bool",
+        "value": "on / off",
+        "default": "off",
+        "help": "",
+        "group": "Reply"
+      },
+      {
+        "key": "serialResultVariable",
+        "label": "Into variable",
+        "inText": "into=",
+        "type": "Variable",
+        "kind": "varWrite",
+        "value": "$variable",
+        "showIf": {
+          "field": "serialExpectReply",
+          "in": [
+            "true"
+          ]
+        },
+        "help": "The first reply line is stored here.",
+        "group": "Reply"
+      },
+      {
+        "key": "serialTimeoutMs",
+        "label": "Reply timeout",
+        "inText": "timeout=",
+        "type": "Integer",
+        "kind": "integer",
+        "value": "duration (500ms, 2s)",
+        "unit": "ms",
+        "default": "1000",
+        "min": 0,
+        "showIf": {
+          "field": "serialExpectReply",
+          "in": [
+            "true"
+          ]
+        },
+        "help": "",
+        "group": "Reply"
+      }
+    ],
+    "notes": [],
+    "errors": [],
+    "example": "",
+    "exampleScreen": "screens/ref-SerialCommand.png",
+    "seeAlso": [],
+    "background": true
+  },
+  {
     "type": "AuxMove",
     "keyword": "AuxMove",
     "aliases": [],
@@ -4278,7 +4807,7 @@ export const REFERENCE: RefEntry[] = [
     "category": "io",
     "categoryLabel": "I/O & Aux Axes",
     "syntax": [
-      "AuxMove device=…, axis=…, distance=…|steps=…[, unit=mm|deg][, velocity=…][, absolute=on][, wait=off][, until=…]"
+      "AuxMove $aux.<device>.<axis>, distance=…|steps=…[, unit=mm|deg][, velocity=…][, absolute=on][, wait=off][, until=…]"
     ],
     "description": "Move an aux axis by a distance or a number of steps.",
     "params": [
@@ -4476,7 +5005,7 @@ export const REFERENCE: RefEntry[] = [
         "when": "An expression does not parse (fatal)."
       }
     ],
-    "example": "AuxMove device=Aux_Stepper, axis=0, unit=mm, distance=25, velocity=20\nAuxMove device=Aux_Stepper, axis=0, steps=-400, until=$stb.in2",
+    "example": "AuxMove $aux.Aux_Stepper.0, unit=mm, distance=25, velocity=20\nAuxMove $aux.Aux_Stepper.0, steps=-400, until=$stb.in2",
     "exampleScreen": "screens/ref-AuxMove.png",
     "seeAlso": [
       "AuxStop",
@@ -4494,7 +5023,7 @@ export const REFERENCE: RefEntry[] = [
     "category": "io",
     "categoryLabel": "I/O & Aux Axes",
     "syntax": [
-      "AuxContinuous device=…, axis=…, velocity=…[, accel=…]"
+      "AuxContinuous $aux.<device>.<axis>, velocity=…[, accel=…]"
     ],
     "description": "Run an aux axis continuously until an Aux Stop.",
     "params": [
@@ -4568,7 +5097,7 @@ export const REFERENCE: RefEntry[] = [
       "Runs an aux axis at a constant velocity (sign = direction) until an Aux Stop."
     ],
     "errors": [],
-    "example": "AuxContinuous device=Aux_Stepper, axis=2, velocity=-10\nWait until $stb.in3\nAuxStop device=Aux_Stepper, axis=2",
+    "example": "AuxContinuous $aux.Aux_Stepper.2, velocity=-10\nWait until $stb.in3\nAuxStop $aux.Aux_Stepper.2",
     "exampleScreen": "screens/ref-AuxContinuous.png",
     "seeAlso": [
       "AuxStop"
@@ -4584,7 +5113,7 @@ export const REFERENCE: RefEntry[] = [
     "category": "io",
     "categoryLabel": "I/O & Aux Axes",
     "syntax": [
-      "AuxStop device=…, axis=…[, decel=…][, immediate=on]"
+      "AuxStop $aux.<device>.<axis>[, decel=…][, immediate=on]"
     ],
     "description": "Stop aux axis motion — ramped or immediate.",
     "params": [
@@ -4638,7 +5167,7 @@ export const REFERENCE: RefEntry[] = [
       "Stops an aux axis with a ramp (`decel=`), or at once with `immediate=on`."
     ],
     "errors": [],
-    "example": "AuxStop device=Aux_Stepper, axis=2, immediate=on",
+    "example": "AuxStop $aux.Aux_Stepper.2, immediate=on",
     "exampleScreen": "screens/ref-AuxStop.png",
     "seeAlso": [
       "AuxContinuous",
@@ -4655,7 +5184,7 @@ export const REFERENCE: RefEntry[] = [
     "category": "io",
     "categoryLabel": "I/O & Aux Axes",
     "syntax": [
-      "AuxEnable device=…, axis=…, on|off"
+      "AuxEnable on|off, $aux.<device>.<axis>"
     ],
     "description": "Enable or disable the motor drivers of an aux card.",
     "params": [
@@ -4697,7 +5226,7 @@ export const REFERENCE: RefEntry[] = [
       "Enables or disables the motor drivers of an aux card. A disabled motor can be turned by hand."
     ],
     "errors": [],
-    "example": "AuxEnable on, device=Aux_Stepper, axis=0",
+    "example": "AuxEnable on, $aux.Aux_Stepper.0",
     "exampleScreen": "screens/ref-AuxEnable.png",
     "seeAlso": [
       "AuxMove"
@@ -4713,7 +5242,7 @@ export const REFERENCE: RefEntry[] = [
     "category": "io",
     "categoryLabel": "I/O & Aux Axes",
     "syntax": [
-      "GripperAction open|close|to <mm>[, device=…, axis=…][, velocity=…][, until=…]"
+      "GripperAction open|close|to <mm>[, $aux.<device>.<axis>][, velocity=…][, until=…]"
     ],
     "description": "Open, close or grip to a jaw gap.",
     "params": [
@@ -4898,7 +5427,7 @@ export const REFERENCE: RefEntry[] = [
     "category": "io",
     "categoryLabel": "I/O & Aux Axes",
     "syntax": [
-      "ConveyorAction forward|reverse|stop[, device=…, axis=…]"
+      "ConveyorAction forward|reverse|stop[, $aux.<device>.<axis>]"
     ],
     "description": "Run a conveyor forward or reverse, or stop it.",
     "params": [
@@ -4955,7 +5484,7 @@ export const REFERENCE: RefEntry[] = [
       "Runs a conveyor-role aux axis forward or in reverse, or stops it."
     ],
     "errors": [],
-    "example": "ConveyorAction forward, device=Aux_Stepper, axis=2\nWait until $stb.in1\nConveyorAction stop, device=Aux_Stepper, axis=2",
+    "example": "ConveyorAction forward, $aux.Aux_Stepper.2\nWait until $stb.in1\nConveyorAction stop, $aux.Aux_Stepper.2",
     "exampleScreen": "screens/ref-ConveyorAction.png",
     "seeAlso": [
       "RotaryIndex",
@@ -4965,6 +5494,183 @@ export const REFERENCE: RefEntry[] = [
     "chapter": "io"
   },
   {
+    "type": "ConveyorTrack",
+    "keyword": "ConveyorTrack",
+    "aliases": [],
+    "name": "Conveyor Track",
+    "category": "io",
+    "categoryLabel": "I/O & Aux Axes",
+    "syntax": [
+      "ConveyorTrack <conveyor>[, wait=off][, timeout=…]"
+    ],
+    "description": "Start following the oldest part in a conveyor's pick window.",
+    "params": [
+      {
+        "key": "conveyorId",
+        "label": "Conveyor",
+        "inText": "position 1",
+        "type": "conveyorRef",
+        "kind": "conveyorRef",
+        "value": "conveyor name",
+        "required": true,
+        "help": "",
+        "group": "Conveyor"
+      },
+      {
+        "key": "trackWait",
+        "label": "Wait for a part",
+        "inText": "wait=",
+        "type": "Boolean",
+        "kind": "bool",
+        "value": "on / off",
+        "default": "on",
+        "help": "Wait until a part enters the window. Off: carry on untracked when none is there ($conveyor.<id>.tracking reads 0).",
+        "group": "Tracking"
+      },
+      {
+        "key": "trackTimeoutMs",
+        "label": "Timeout",
+        "inText": "timeout=",
+        "type": "Integer",
+        "kind": "integer",
+        "value": "duration (500ms, 2s)",
+        "unit": "ms",
+        "min": 0,
+        "showIf": {
+          "field": "trackWait",
+          "in": [
+            "true"
+          ]
+        },
+        "help": "Empty or 0 = wait forever; otherwise fail with conveyorTimeout (catchable).",
+        "group": "Tracking"
+      }
+    ],
+    "notes": [],
+    "errors": [],
+    "example": "",
+    "exampleScreen": "screens/ref-ConveyorTrack.png",
+    "seeAlso": [],
+    "background": false
+  },
+  {
+    "type": "ConveyorEndTracking",
+    "keyword": "ConveyorEndTracking",
+    "aliases": [],
+    "name": "Conveyor End Tracking",
+    "category": "io",
+    "categoryLabel": "I/O & Aux Axes",
+    "syntax": [
+      "ConveyorEndTracking [<conveyor>][, release=on]"
+    ],
+    "description": "Stop following the tracked part — the robot stays where it is.",
+    "params": [
+      {
+        "key": "conveyorId",
+        "label": "Conveyor",
+        "inText": "position 1",
+        "type": "conveyorRef",
+        "kind": "conveyorRef",
+        "value": "conveyor name",
+        "help": "Empty = the conveyor being tracked.",
+        "group": "Conveyor"
+      },
+      {
+        "key": "conveyorRelease",
+        "label": "Release the part",
+        "inText": "release=",
+        "type": "Boolean",
+        "kind": "bool",
+        "value": "on / off",
+        "default": "off",
+        "help": "On: the part stays on the belt (not counted as picked) and is never tracked again.",
+        "group": "Tracking"
+      }
+    ],
+    "notes": [],
+    "errors": [],
+    "example": "",
+    "exampleScreen": "screens/ref-ConveyorEndTracking.png",
+    "seeAlso": [],
+    "background": false
+  },
+  {
+    "type": "ConveyorAddPart",
+    "keyword": "ConveyorAddPart",
+    "aliases": [],
+    "name": "Conveyor Add Part",
+    "category": "io",
+    "categoryLabel": "I/O & Aux Axes",
+    "syntax": [
+      "ConveyorAddPart <conveyor>, x=…"
+    ],
+    "description": "Queue a part at a known position on the belt (e.g. from vision).",
+    "params": [
+      {
+        "key": "conveyorId",
+        "label": "Conveyor",
+        "inText": "position 1",
+        "type": "conveyorRef",
+        "kind": "conveyorRef",
+        "value": "conveyor name",
+        "required": true,
+        "help": "",
+        "group": "Conveyor"
+      },
+      {
+        "key": "partOffsetMm",
+        "label": "Part X",
+        "inText": "x=",
+        "type": "Number",
+        "kind": "number",
+        "value": "number or (expr)",
+        "unit": "mm",
+        "default": "0",
+        "required": true,
+        "expression": true,
+        "help": "The part's X in the conveyor frame now (along the belt).",
+        "group": "Part"
+      }
+    ],
+    "notes": [],
+    "errors": [],
+    "example": "",
+    "exampleScreen": "screens/ref-ConveyorAddPart.png",
+    "seeAlso": [],
+    "background": true
+  },
+  {
+    "type": "ConveyorClearQueue",
+    "keyword": "ConveyorClearQueue",
+    "aliases": [],
+    "name": "Conveyor Clear Queue",
+    "category": "io",
+    "categoryLabel": "I/O & Aux Axes",
+    "syntax": [
+      "ConveyorClearQueue <conveyor>"
+    ],
+    "description": "Forget every queued part of a conveyor.",
+    "params": [
+      {
+        "key": "conveyorId",
+        "label": "Conveyor",
+        "inText": "position 1",
+        "type": "conveyorRef",
+        "kind": "conveyorRef",
+        "value": "conveyor name",
+        "required": true,
+        "help": "",
+        "group": "Conveyor"
+      }
+    ],
+    "notes": [],
+    "errors": [],
+    "example": "",
+    "exampleScreen": "screens/ref-ConveyorClearQueue.png",
+    "seeAlso": [],
+    "background": true
+  },
+  {
     "type": "RotaryIndex",
     "keyword": "RotaryIndex",
     "aliases": [],
@@ -4972,7 +5678,7 @@ export const REFERENCE: RefEntry[] = [
     "category": "io",
     "categoryLabel": "I/O & Aux Axes",
     "syntax": [
-      "RotaryIndex +1|-1[, count=…][, device=…, axis=…]"
+      "RotaryIndex +1|-1[, $aux.<device>.<axis>][, count=…]"
     ],
     "description": "Index a rotary axis a number of positions.",
     "params": [
@@ -5036,10 +5742,11 @@ export const REFERENCE: RefEntry[] = [
       "Turns a rotary-role aux axis by `count` positions in the given direction (+1 or −1)."
     ],
     "errors": [],
-    "example": "RotaryIndex +1, count=3, device=Aux_Stepper, axis=3",
+    "example": "RotaryIndex +1, count=3, $aux.Aux_Stepper.3",
     "exampleScreen": "screens/ref-RotaryIndex.png",
     "seeAlso": [
-      "ConveyorAction"
+      "ConveyorAction",
+      "SiloAction"
     ],
     "background": true,
     "chapter": "io"
@@ -5052,9 +5759,9 @@ export const REFERENCE: RefEntry[] = [
     "category": "io",
     "categoryLabel": "I/O & Aux Axes",
     "syntax": [
-      "SiloAction home|present|refill|setcount[, count=…, device=…, axis=…]"
+      "SiloAction home|present|accept|refill|setcount[, $aux.<device>.<axis>][, count=…]"
     ],
-    "description": "Home a silo lift, present its next part at the rim, refill it, or set its part count.",
+    "description": "Home a silo, present its top part at the rim, accept a part onto it, refill it or set its count.",
     "params": [
       {
         "key": "siloAction",
@@ -5062,7 +5769,7 @@ export const REFERENCE: RefEntry[] = [
         "inText": "position 1",
         "type": "Option",
         "kind": "enum",
-        "value": "home | present | refill | setcount",
+        "value": "home | present | accept | refill | setcount",
         "default": "Present",
         "required": true,
         "options": [
@@ -5075,6 +5782,10 @@ export const REFERENCE: RefEntry[] = [
             "label": "Present"
           },
           {
+            "value": "Accept",
+            "label": "Accept"
+          },
+          {
             "value": "Refill",
             "label": "Refill"
           },
@@ -5083,7 +5794,7 @@ export const REFERENCE: RefEntry[] = [
             "label": "Set count"
           }
         ],
-        "help": "",
+        "help": "Present needs the silo homed (siloNotHomed) and a part in it (siloEmpty); Accept needs it homed and not full (siloFull) — all catchable.",
         "group": "Silo"
       },
       {
@@ -5092,9 +5803,17 @@ export const REFERENCE: RefEntry[] = [
         "inText": "count=",
         "type": "Integer",
         "kind": "integer",
-        "value": "number or (expression)",
+        "value": "number or (expr)",
         "min": 0,
-        "help": "Set count only: parts now in the silo (0 to capacity).",
+        "required": true,
+        "expression": true,
+        "showIf": {
+          "field": "siloAction",
+          "in": [
+            "SetCount"
+          ]
+        },
+        "help": "Parts now in the silo (0 to its capacity).",
         "group": "Silo"
       },
       {
@@ -5121,241 +5840,47 @@ export const REFERENCE: RefEntry[] = [
       }
     ],
     "notes": [
-      "Drives a silo-role aux axis: a tube of stacked parts on a platform the axis lifts. Pitch, capacity, clearance and speeds come from the axis's role settings.",
-      "**Home** drives the platform down past full travel into the bottom stop, then zeros it; the count is unchanged. **Present** lifts the top part level with the rim and counts it as taken. **Refill** sets the count to capacity, then homes. **Set count** changes the count without moving.",
-      "Read the state as `$aux.<deviceId>.<axis>.siloCount` and `$aux.<deviceId>.<axis>.siloHomed`."
+      "Drives a silo-role aux axis: a tube of identical flat parts on a platform the axis lifts. The robot always picks the top part at the rim.",
+      "`home` drives the platform down past its full travel into the bottom stop, then zeroes the axis. `present` lifts the top part level with the rim and counts it as taken. `refill` sets the count to the capacity and homes. `setcount, count=…` sets the count without moving.",
+      "Read the state with `$aux.Aux_Stepper.1.siloCount` and `$aux.Aux_Stepper.1.siloHomed`. Any other move or zero of the axis clears the homed flag."
     ],
     "errors": [
       {
         "code": "siloNotHomed",
         "label": "Silo not homed",
         "catchable": true,
-        "when": "Present before the silo was homed (or after another move of the axis)."
+        "when": "Present on a silo that has not been homed since it last moved or reconnected (catchable)."
       },
       {
         "code": "siloEmpty",
         "label": "Silo empty",
         "catchable": true,
-        "when": "Present with no parts left."
+        "when": "Present on a silo with no parts left (catchable)."
+      },
+      {
+        "code": "siloConfig",
+        "label": "Silo axis not set up",
+        "catchable": false,
+        "when": "The axis is not a silo with a linear unit, a capacity and a part height (fatal)."
+      },
+      {
+        "code": "unknownVariable",
+        "label": "Unknown variable",
+        "catchable": false,
+        "when": "An expression names a variable that does not exist (fatal)."
+      },
+      {
+        "code": "expressionSyntax",
+        "label": "Expression error",
+        "catchable": false,
+        "when": "An expression does not parse (fatal)."
       }
     ],
-    "example": "SiloAction refill, device=Aux_Stepper, axis=1\nSiloAction present, device=Aux_Stepper, axis=1\nSiloAction setcount, count=6, device=Aux_Stepper, axis=1",
+    "example": "SiloAction home, $aux.Aux_Stepper.1\nSiloAction present, $aux.Aux_Stepper.1\nSiloAction setcount, count=12, $aux.Aux_Stepper.1",
+    "exampleScreen": "screens/ref-SiloAction.png",
     "seeAlso": [
       "AuxMove",
       "RotaryIndex"
-    ],
-    "background": true,
-    "chapter": "io"
-  },
-  {
-    "type": "ConveyorTrack",
-    "keyword": "ConveyorTrack",
-    "aliases": [],
-    "name": "Conveyor Track",
-    "category": "io",
-    "categoryLabel": "I/O & Aux Axes",
-    "syntax": [
-      "ConveyorTrack <conveyor>[, wait=on|off, timeout=…]"
-    ],
-    "description": "Pick the oldest queued part inside a conveyor's window and start tracking it.",
-    "params": [
-      {
-        "key": "conveyorId",
-        "label": "Conveyor",
-        "inText": "position 1",
-        "type": "Conveyor",
-        "kind": "conveyorRef",
-        "value": "conveyor name",
-        "required": true,
-        "help": "Linked by the conveyor's id; set up under Space › Conveyors.",
-        "group": "Conveyor"
-      },
-      {
-        "key": "trackWait",
-        "label": "Wait for a part",
-        "inText": "wait=",
-        "type": "Boolean",
-        "kind": "bool",
-        "value": "on | off",
-        "default": "on",
-        "help": "Wait for a part to enter the window. Off: fail at once when none is there.",
-        "group": "Conveyor"
-      },
-      {
-        "key": "trackTimeoutMs",
-        "label": "Timeout",
-        "inText": "timeout=",
-        "type": "Duration",
-        "kind": "number",
-        "value": "duration",
-        "unit": "ms",
-        "help": "Give up waiting after this long. Empty waits forever.",
-        "group": "Conveyor"
-      }
-    ],
-    "notes": [
-      "While tracking, MoveL/MoveJ targets resolve in the **part frame** — the conveyor frame shifted along X to the part — so a taught point means *where on the part*.",
-      "The controller adds the belt's travel to every target, so the tool rides along with the part. With no move running the robot holds on the part, so waits and gripper actions happen while following.",
-      "A MoveL that starts untracked blends into the belt's motion over the move. A MoveJ plans to the predicted intercept; the next MoveL synchronises.",
-      "Sets `$conveyor.<id>.part.x` and `$conveyor.<id>.part.id`."
-    ],
-    "errors": [
-      {
-        "code": "conveyorTimeout",
-        "label": "Conveyor timed out",
-        "catchable": true,
-        "when": "No part entered the window before the timeout (or none was there with wait=off)."
-      },
-      {
-        "code": "conveyorWindow",
-        "label": "Part left the window",
-        "catchable": true,
-        "when": "The tracked part passed the window's end; tracking stops."
-      },
-      {
-        "code": "conveyorSpeed",
-        "label": "Belt too fast",
-        "catchable": true,
-        "when": "The belt moves faster than the robot's linear speed limit; tracking stops."
-      },
-      {
-        "code": "outOfReach",
-        "label": "Out of reach",
-        "catchable": true,
-        "when": "The tracked target left the robot's reach; tracking stops."
-      }
-    ],
-    "example": "ConveyorTrack Infeed, timeout=10s\nMoveL PickAbove\nMoveL Pick\nSetOutput stb 1 on   # gripper\nConveyorEndTracking\nMoveL Drop",
-    "seeAlso": [
-      "ConveyorEndTracking",
-      "ConveyorAddPart"
-    ],
-    "background": false,
-    "chapter": "io"
-  },
-  {
-    "type": "ConveyorEndTracking",
-    "keyword": "ConveyorEndTracking",
-    "aliases": [],
-    "name": "Conveyor End Tracking",
-    "category": "io",
-    "categoryLabel": "I/O & Aux Axes",
-    "syntax": [
-      "ConveyorEndTracking [<conveyor>][, release=on]"
-    ],
-    "description": "Stop tracking and count the part as picked (or released).",
-    "params": [
-      {
-        "key": "conveyorId",
-        "label": "Conveyor",
-        "inText": "position 1",
-        "type": "Conveyor",
-        "kind": "conveyorRef",
-        "value": "conveyor name",
-        "required": false,
-        "help": "Leave empty for whichever conveyor is tracking.",
-        "group": "Conveyor"
-      },
-      {
-        "key": "conveyorRelease",
-        "label": "Count as released",
-        "inText": "release=",
-        "type": "Boolean",
-        "kind": "bool",
-        "value": "on | off",
-        "default": "off",
-        "help": "Count the part as released (put back) instead of picked.",
-        "group": "Conveyor"
-      }
-    ],
-    "notes": [
-      "Freezes the offset: the robot stays where it is and later moves are normal again."
-    ],
-    "errors": [],
-    "example": "ConveyorTrack Infeed, timeout=10s\nMoveL PickAbove\nMoveL Pick\nSetOutput stb 1 on   # gripper\nConveyorEndTracking\nMoveL Drop",
-    "seeAlso": [
-      "ConveyorTrack"
-    ],
-    "background": false,
-    "chapter": "io"
-  },
-  {
-    "type": "ConveyorAddPart",
-    "keyword": "ConveyorAddPart",
-    "aliases": [],
-    "name": "Conveyor Add Part",
-    "category": "io",
-    "categoryLabel": "I/O & Aux Axes",
-    "syntax": [
-      "ConveyorAddPart <conveyor>, at=<mm>"
-    ],
-    "description": "Add a part to a conveyor's queue by hand — a software trigger, e.g. from a vision result.",
-    "params": [
-      {
-        "key": "conveyorId",
-        "label": "Conveyor",
-        "inText": "position 1",
-        "type": "Conveyor",
-        "kind": "conveyorRef",
-        "value": "conveyor name",
-        "required": true,
-        "help": "Linked by the conveyor's id; set up under Space › Conveyors.",
-        "group": "Conveyor"
-      },
-      {
-        "key": "partOffsetMm",
-        "label": "Part position",
-        "inText": "at=",
-        "type": "Number",
-        "kind": "number",
-        "value": "number or (expr)",
-        "unit": "mm",
-        "expression": true,
-        "help": "The part's X in the conveyor frame right now.",
-        "group": "Conveyor"
-      }
-    ],
-    "notes": [
-      "From then on the part's X follows the belt's travel, exactly as a part a sensor latched."
-    ],
-    "errors": [],
-    "example": "RunVision FindPart\nConveyorAddPart Infeed, at=($partX)",
-    "seeAlso": [
-      "ConveyorTrack",
-      "ConveyorClearQueue"
-    ],
-    "background": true,
-    "chapter": "io"
-  },
-  {
-    "type": "ConveyorClearQueue",
-    "keyword": "ConveyorClearQueue",
-    "aliases": [],
-    "name": "Conveyor Clear Queue",
-    "category": "io",
-    "categoryLabel": "I/O & Aux Axes",
-    "syntax": [
-      "ConveyorClearQueue <conveyor>"
-    ],
-    "description": "Drop every part queued on a conveyor.",
-    "params": [
-      {
-        "key": "conveyorId",
-        "label": "Conveyor",
-        "inText": "position 1",
-        "type": "Conveyor",
-        "kind": "conveyorRef",
-        "value": "conveyor name",
-        "required": true,
-        "help": "Linked by the conveyor's id; set up under Space › Conveyors.",
-        "group": "Conveyor"
-      }
-    ],
-    "notes": [],
-    "errors": [],
-    "example": "ConveyorClearQueue Infeed",
-    "seeAlso": [
-      "ConveyorAddPart"
     ],
     "background": true,
     "chapter": "io"
@@ -5448,7 +5973,7 @@ export const REFERENCE: RefEntry[] = [
         "when": "The vision processor is lost, or the robot frame is not available (catchable)."
       }
     ],
-    "example": "var ok: bool = off\nvar edgeAngle = 0\nvar cells: list record\nRunVision Detect_Parts, frame=normalized, pass=$ok\n  Top_edge.angle -> $edgeAngle\n  Slots.cells -> $cells\nend",
+    "example": "var $ok: bool = off\nvar $edgeAngle = 0\nvar $cells: list[record]\nRunVision Detect_Parts, frame=normalized, pass=$ok\n  Top_edge.angle -> $edgeAngle\n  Slots.cells -> $cells\nend",
     "exampleScreen": "screens/ref-RunVision.png",
     "seeAlso": [
       "CaptureImage",
@@ -5503,7 +6028,7 @@ export const REFERENCE: RefEntry[] = [
         "when": "The camera has no frame (catchable)."
       }
     ],
-    "example": "var photo: image\nCaptureImage $photo, camera=Top_Camera",
+    "example": "var $photo: image\nCaptureImage $photo, camera=Top_Camera",
     "exampleScreen": "screens/ref-CaptureImage.png",
     "seeAlso": [
       "SaveImage",
@@ -5759,7 +6284,7 @@ export const REFERENCE: RefEntry[] = [
         "when": "No reply in time (catchable)."
       }
     ],
-    "example": "var count = 0\nvar reply = 0\nHttpRequest \"http://192.168.4.10:8080/report\", wait=on, timeout=5s\n  send \"count\" = $count\n  receive \"next\" -> $reply\nend",
+    "example": "var $count = 0\nvar $reply = 0\nHttpRequest \"http://192.168.4.10:8080/report\", wait=on, timeout=5s\n  send \"count\" = $count\n  receive \"next\" -> $reply\nend",
     "exampleScreen": "screens/ref-HttpRequest.png",
     "seeAlso": [
       "HttpReceive",
@@ -5825,7 +6350,7 @@ export const REFERENCE: RefEntry[] = [
         "when": "Nothing arrived in time (catchable)."
       }
     ],
-    "example": "var x = 0\nHttpReceive \"orders\", timeout=60s\n  receive \"x\" -> $x\nend",
+    "example": "var $x = 0\nHttpReceive \"orders\", timeout=60s\n  receive \"x\" -> $x\nend",
     "exampleScreen": "screens/ref-HttpReceive.png",
     "seeAlso": [
       "HttpRequest"
@@ -5905,7 +6430,7 @@ export const REFERENCE: RefEntry[] = [
       "Publishes a message to the monitor and the run log: `status \"…\"`, `status warning \"…\"`, `status error \"…\"`. The text is a template. An error status does not stop the program."
     ],
     "errors": [],
-    "example": "var count = 0\nstatus \"Placed {$count} parts\"\nstatus warning \"Tray almost full\"",
+    "example": "var $count = 0\nstatus \"Placed {$count} parts\"\nstatus warning \"Tray almost full\"",
     "exampleScreen": "screens/ref-StatusUpdate.png",
     "seeAlso": [
       "Prompt",
@@ -5922,7 +6447,7 @@ export const REFERENCE: RefEntry[] = [
     "category": "comms",
     "categoryLabel": "Communication",
     "syntax": [
-      "prompt \"<message>\"[, title=…][, buttons=(…)][, input=number|text][, result=$v][, value=$v][, timeout=…]"
+      "prompt \"<message>\"[, title=…][, buttons=[…]][, input=number|text][, result=$v][, value=$v][, timeout=…]"
     ],
     "description": "Ask the operator: show a message with buttons and an optional input.",
     "params": [
@@ -5953,7 +6478,7 @@ export const REFERENCE: RefEntry[] = [
         "inText": "buttons=",
         "type": "Text list",
         "kind": "textList",
-        "value": "(a, b, …)",
+        "value": "[a, b, …]",
         "default": "OK",
         "min": 1,
         "max": 4,
@@ -6101,7 +6626,7 @@ export const REFERENCE: RefEntry[] = [
         "when": "Timed out with no timeout button (catchable)."
       }
     ],
-    "example": "var choice = 0\nvar qty = 0\nprompt \"Load the tray, then continue\", title=\"Setup\", buttons=(\"Continue\", \"Skip\"), result=$choice\nprompt \"How many parts?\", input=number, default=10, min=1, max=50, value=$qty",
+    "example": "var $choice = 0\nvar $qty = 0\nprompt \"Load the tray, then continue\", title=\"Setup\", buttons=[\"Continue\", \"Skip\"], result=$choice\nprompt \"How many parts?\", input=number, default=10, min=1, max=50, value=$qty",
     "exampleScreen": "screens/ref-Prompt.png",
     "seeAlso": [
       "StatusUpdate",
@@ -6190,7 +6715,7 @@ export const REFERENCE: RefEntry[] = [
         "when": "No answer in time (catchable)."
       }
     ],
-    "example": "var w = 0\nplugin scale.weigh, timeout=5s\n  samples = 5\n  unit = \"g\"\n  grams -> $w\nend",
+    "example": "var $w = 0\nplugin scale.weigh, timeout=5s\n  samples = 5\n  unit = \"g\"\n  grams -> $w\nend",
     "exampleScreen": "screens/ref-Plugin.png",
     "seeAlso": [
       "HttpRequest"
@@ -6201,51 +6726,6 @@ export const REFERENCE: RefEntry[] = [
 ];
 
 export const ERROR_CODES: RefErrorCode[] = [
-  {
-    "code": "siloNotHomed",
-    "label": "Silo not homed",
-    "catchable": true,
-    "description": "A Silo Present ran before the silo was homed.",
-    "raisedBy": [
-      "SiloAction"
-    ]
-  },
-  {
-    "code": "siloEmpty",
-    "label": "Silo empty",
-    "catchable": true,
-    "description": "A Silo Present found no parts left.",
-    "raisedBy": [
-      "SiloAction"
-    ]
-  },
-  {
-    "code": "conveyorTimeout",
-    "label": "Conveyor timed out",
-    "catchable": true,
-    "description": "A Conveyor Track found no part in the window in time.",
-    "raisedBy": [
-      "ConveyorTrack"
-    ]
-  },
-  {
-    "code": "conveyorWindow",
-    "label": "Part left the window",
-    "catchable": true,
-    "description": "The tracked part passed the end of the conveyor's window; tracking stopped.",
-    "raisedBy": [
-      "ConveyorTrack"
-    ]
-  },
-  {
-    "code": "conveyorSpeed",
-    "label": "Belt too fast",
-    "catchable": true,
-    "description": "The belt moved faster than the robot's linear speed limit while tracking; tracking stopped.",
-    "raisedBy": [
-      "ConveyorTrack"
-    ]
-  },
   {
     "code": "waitTimeout",
     "label": "Wait timed out",
@@ -6367,7 +6847,6 @@ export const ERROR_CODES: RefErrorCode[] = [
     "catchable": true,
     "description": "List / Save Position: the index is outside the list.",
     "raisedBy": [
-      "SavePosition",
       "ListOp"
     ]
   },
@@ -6382,7 +6861,63 @@ export const ERROR_CODES: RefErrorCode[] = [
       "MoveJoints",
       "JumpL",
       "JumpJ",
-      "MoveC"
+      "MoveC",
+      "GcodeProgram"
+    ]
+  },
+  {
+    "code": "conveyorWindow",
+    "label": "Conveyor part left the window",
+    "catchable": true,
+    "description": "",
+    "raisedBy": []
+  },
+  {
+    "code": "conveyorTimeout",
+    "label": "No conveyor part in time",
+    "catchable": true,
+    "description": "",
+    "raisedBy": []
+  },
+  {
+    "code": "conveyorSpeed",
+    "label": "Conveyor too fast to track",
+    "catchable": true,
+    "description": "",
+    "raisedBy": []
+  },
+  {
+    "code": "siloNotHomed",
+    "label": "Silo not homed",
+    "catchable": true,
+    "description": "",
+    "raisedBy": [
+      "SiloAction"
+    ]
+  },
+  {
+    "code": "siloEmpty",
+    "label": "Silo empty",
+    "catchable": true,
+    "description": "",
+    "raisedBy": [
+      "SiloAction"
+    ]
+  },
+  {
+    "code": "siloFull",
+    "label": "Silo full",
+    "catchable": true,
+    "description": "",
+    "raisedBy": []
+  },
+  {
+    "code": "gcodeInvalid",
+    "label": "G-code can't be run",
+    "catchable": true,
+    "description": "",
+    "raisedBy": [
+      "GcodeProgram"
     ]
   },
   {
@@ -6408,7 +6943,8 @@ export const ERROR_CODES: RefErrorCode[] = [
       "MoveC",
       "ThreadMove",
       "RunHoming",
-      "CncProgram"
+      "CncProgram",
+      "GcodeProgram"
     ]
   },
   {
@@ -6425,7 +6961,8 @@ export const ERROR_CODES: RefErrorCode[] = [
       "MoveC",
       "ThreadMove",
       "RunHoming",
-      "CncProgram"
+      "CncProgram",
+      "GcodeProgram"
     ]
   },
   {
@@ -6442,7 +6979,8 @@ export const ERROR_CODES: RefErrorCode[] = [
       "MoveC",
       "ThreadMove",
       "RunHoming",
-      "CncProgram"
+      "CncProgram",
+      "GcodeProgram"
     ]
   },
   {
@@ -6482,8 +7020,10 @@ export const ERROR_CODES: RefErrorCode[] = [
       "ListOp",
       "Wait",
       "SetOutput",
+      "StartRecording",
       "AuxMove",
-      "GripperAction"
+      "GripperAction",
+      "SiloAction"
     ]
   },
   {
@@ -6509,8 +7049,10 @@ export const ERROR_CODES: RefErrorCode[] = [
       "ListOp",
       "Wait",
       "SetOutput",
+      "StartRecording",
       "AuxMove",
-      "GripperAction"
+      "GripperAction",
+      "SiloAction"
     ]
   },
   {
@@ -6528,8 +7070,17 @@ export const ERROR_CODES: RefErrorCode[] = [
     "catchable": false,
     "description": "A List or Save Position step does not fit its list (an authoring error).",
     "raisedBy": [
-      "SavePosition",
-      "ListOp"
+      "ListOp",
+      "StartRecording"
+    ]
+  },
+  {
+    "code": "siloConfig",
+    "label": "Silo axis not set up",
+    "catchable": false,
+    "description": "",
+    "raisedBy": [
+      "SiloAction"
     ]
   }
 ];
@@ -7188,28 +7739,40 @@ export const PROPERTIES: RefProperty[] = [
     "group": "time"
   },
   {
-    "name": "$aux.<deviceId>.moving",
+    "name": "$aux.<device>.moving",
     "type": "boolean",
     "description": "1 while the aux device is moving",
     "group": "aux"
   },
   {
-    "name": "$aux.<deviceId>.<axis>.position",
+    "name": "$aux.Aux_Stepper.Axis_0_X.position",
     "type": "number",
-    "description": "Aux axis position (steps)",
+    "description": "Aux 'Aux Stepper' axis 0 (Axis 0 (X)) position (steps)",
     "group": "aux"
   },
   {
-    "name": "$aux.<deviceId>.<axis>.siloCount",
+    "name": "$aux.Aux_Stepper.Axis_1_Y.position",
     "type": "number",
-    "description": "Parts left in a silo-role aux axis",
+    "description": "Aux 'Aux Stepper' axis 1 (Axis 1 (Y)) position (steps)",
     "group": "aux"
   },
   {
-    "name": "$aux.<deviceId>.<axis>.siloHomed",
+    "name": "$aux.Aux_Stepper.Axis_2_Z.position",
+    "type": "number",
+    "description": "Aux 'Aux Stepper' axis 2 (Axis 2 (Z)) position (steps)",
+    "group": "aux"
+  },
+  {
+    "name": "$aux.Aux_Stepper.Axis_3_A.position",
+    "type": "number",
+    "description": "Aux 'Aux Stepper' axis 3 (Axis 3 (A)) position (steps)",
+    "group": "aux"
+  },
+  {
+    "name": "$camera.Top_Camera.calibrated",
     "type": "boolean",
-    "description": "1 while a silo-role aux axis is homed",
-    "group": "aux"
+    "description": "1 when camera 'Top Camera' has a camera-to-robot calibration",
+    "group": "camera"
   },
   {
     "name": "$time_ms",
@@ -7218,7 +7781,7 @@ export const PROPERTIES: RefProperty[] = [
     "group": "time_ms"
   },
   {
-    "name": "$camera.<cameraId>.calibrated",
+    "name": "$camera.<camera>.calibrated",
     "type": "boolean",
     "description": "1 when the camera has a camera-to-robot calibration",
     "group": "camera"
@@ -7247,14 +7810,6 @@ export const IO_NAMES: RefIo[] = [
   {
     "name": "$io.<device>.<pin>",
     "description": "An IO device pin: digital 1/0, a load cell in grams. Names with spaces use their underscore form: $io.Arduino_Nano.Load_Cell"
-  },
-  {
-    "name": "$conveyor.<id>.travel / .speed / .count / .inWindow",
-    "description": "A conveyor's belt travel (mm), speed (mm/s), queued parts and parts in its window"
-  },
-  {
-    "name": "$conveyor.<id>.tracking / .part.x / .part.id / .picked / .missed",
-    "description": "1 while tracking, the tracked part's X (mm) and id, and the picked / missed counts"
   }
 ];
 
@@ -7309,6 +7864,11 @@ export const KEYWORDS: RefKeywords = {
       "word": "CncProgram",
       "type": "CncProgram",
       "name": "CNC Program"
+    },
+    {
+      "word": "GcodeProgram",
+      "type": "GcodeProgram",
+      "name": "G-code Program"
     },
     {
       "word": "SavePosition",
@@ -7386,6 +7946,11 @@ export const KEYWORDS: RefKeywords = {
       "name": "Export Data"
     },
     {
+      "word": "SerialCommand",
+      "type": "SerialCommand",
+      "name": "Send Serial Command"
+    },
+    {
       "word": "AuxMove",
       "type": "AuxMove",
       "name": "Aux Move"
@@ -7416,16 +7981,6 @@ export const KEYWORDS: RefKeywords = {
       "name": "Conveyor"
     },
     {
-      "word": "RotaryIndex",
-      "type": "RotaryIndex",
-      "name": "Rotary Index"
-    },
-    {
-      "word": "SiloAction",
-      "type": "SiloAction",
-      "name": "Silo"
-    },
-    {
       "word": "ConveyorTrack",
       "type": "ConveyorTrack",
       "name": "Conveyor Track"
@@ -7444,6 +7999,16 @@ export const KEYWORDS: RefKeywords = {
       "word": "ConveyorClearQueue",
       "type": "ConveyorClearQueue",
       "name": "Conveyor Clear Queue"
+    },
+    {
+      "word": "RotaryIndex",
+      "type": "RotaryIndex",
+      "name": "Rotary Index"
+    },
+    {
+      "word": "SiloAction",
+      "type": "SiloAction",
+      "name": "Silo"
     },
     {
       "word": "RunVision",

@@ -5,9 +5,10 @@ import { useConnected, useConveyors, useConveyorStatuses, useLocals, usePoints, 
 import { robotClient } from "@/src/services/RobotConnectService";
 
 import { ASTRO_BUILTIN_ROBOT } from "./astroRobot";
-import type { Cell3DCommand, Cell3DConveyor, Cell3DObjectSel, Cell3DOptions, Cell3DPiece, Cell3DPreview, Cell3DSet, Cell3DTarget, Cell3DTheme, Cell3DTool, Cell3DViewName } from "./bridge";
-import type { Cell3DOverride } from "./cell3dViewTypes";
+import type { Cell3DCommand, Cell3DConveyor, Cell3DObjectSel, Cell3DOptions, Cell3DPath, Cell3DPiece, Cell3DPreview, Cell3DSet, Cell3DTarget, Cell3DTheme, Cell3DTool, Cell3DViewName } from "./bridge";
+import type { Cell3DOverride, Cell3DViewProps } from "./cell3dViewTypes";
 import type { CellDef, CellPose } from "./cellTypes";
+import { JOINT4_FIELD } from "./sceneModels";
 import { isAstroType } from "@/src/models/robotTypes";
 
 /**
@@ -130,6 +131,10 @@ export function useCell3DFeed(enabled = true, override?: Cell3DOverride): Cell3D
   const slim = useMemo(() => {
     const out: Record<string, unknown> = {};
     for (const [k, v] of Object.entries(s)) if (!DROP.has(k)) out[k] = v;
+    if (s.joint4Separate) {
+      out[JOINT4_FIELD] = s.joint4Angle; // what a rotary table on joint 4 follows
+      out.joint4Angle = 0; // it drives something other than the wrist
+    }
     return out;
   }, [s]);
 
@@ -277,6 +282,19 @@ export function useCell3DExtras(
   useEffect(() => {
     if (ready && focusKey && focusTargetJson) send([{ type: "focusObject", target: JSON.parse(focusTargetJson) }]);
   }, [ready, focusKey, focusTargetJson, send]);
+}
+
+/** Sends the tool path, and what to do with its playback. */
+export function useCell3DPath(send: (cmds: Cell3DCommand[]) => void, ready: boolean, path: Cell3DPath | null | undefined, play: Cell3DViewProps["play"]) {
+  useEffect(() => { if (ready && path !== undefined) send([{ type: "path", path }]); }, [ready, path, send]);
+  const playRef = useRef(play);
+  useEffect(() => { playRef.current = play; });
+  const n = play?.n;
+  useEffect(() => {
+    if (!ready || n === undefined || !playRef.current) return;
+    const { playing, t, rate } = playRef.current;
+    send([{ type: "play", playing, t, rate }]);
+  }, [ready, n, send]);
 }
 
 /** Sends the board pieces to the viewer on ready (and re-ready) and whenever they change. */

@@ -593,7 +593,9 @@ export type StepType = 'MoveL' | 'MoveJ' | 'JumpL' | 'JumpJ' | 'SetOutput' | 'Wa
   // Silo role (controller docs/aux-silo.md), appended in the controller's enum order.
   | 'SiloAction'
   // Generic serial device — send a named/raw command to a user-configured serial port.
-  | 'SerialCommand';
+  | 'SerialCommand'
+  // G-code file or inline text (controller docs/gcode.md).
+  | 'GcodeProgram';
 
 /**
  * One outbound JSON field. A row is exactly one of three things: a list variable sent as a
@@ -779,6 +781,9 @@ export type ProgramVariable = {
   items?: ObjectRecord[];
   /** Shape of each element in `items`. Absent reads as 'Record'. */
   elementType?: ListElementType;
+  /** One point (x, y, z, rx, ry, rz) rather than a list: `items` holds just it, elementType is 'Point'.
+   *  Read as `$p.x`; `$p` alone is a move target. */
+  isPoint?: boolean;
 
   // ── Legacy list fields ──────────────────────────────────────────────────────
   // Read-only. Kept so programs saved before the list types were unified still load;
@@ -854,6 +859,7 @@ export const isAssignableVariable = (v: ProgramVariable): boolean => !isComputed
 export function variableList(
   v: ProgramVariable,
 ): { elementType: ListElementType; items: ObjectRecord[] } | null {
+  if (v.isPoint) return { elementType: 'Point', items: [v.items?.[0] ?? pointItem({ x: 0, y: 0, z: 0, rx: 0, ry: 0, rz: 0 })] };
   if (v.items)  return { elementType: v.elementType ?? 'Record', items: v.items };
   if (v.points) return { elementType: 'Point',  items: v.points.map(pointItem) };
   if (v.objects) return { elementType: 'Record', items: v.objects };
@@ -864,7 +870,19 @@ export function variableList(
   return null;
 }
 
-/** True when the variable is a list of any element type. */
+/** One point, not a list. (`isPointListVariable` is true for it too: it goes wherever `$pts[i]` does.) */
+export const isPointVariable = (v: ProgramVariable): boolean => v.isPoint === true;
+
+/** "x 100, y 20, z 50, rz 90" — a point variable's starting value; axes at 0 past z are left out. */
+export function pointText(v: ProgramVariable): string {
+  const p = itemPoint(variableList(v)?.items[0] ?? {});
+  return POINT_AXES.filter(a => a === 'x' || a === 'y' || a === 'z' || p[a] !== 0)
+    .map(a => `${a} ${Math.round(p[a] * 1000) / 1000}`).join(', ');
+}
+
+export type PointAxis = typeof POINT_AXES[number];
+
+/** True when the variable holds elements: a list of any type, or a single point. */
 export const isListVariable = (v: ProgramVariable): boolean => variableList(v) !== null;
 
 /** A list of poses — the only kind usable as a move target or a RunVision points output. */
@@ -1141,6 +1159,15 @@ export type ProgramStep = {
   cncSafeZ?: number;
   cncProgramSteps?: ProgramStep[];
   cncSpec?: CncSpec;
+  // GcodeProgram — gcodeFile names a stored file (uploaded via /gcode); gcodeText is inline.
+  gcodeFile?: string;
+  gcodeText?: string;
+  /** Where the file's X0 Y0 Z0 is. Default "active": the active local, else the robot's zero.
+   *  "local" uses localId / localName. */
+  gcodeZero?: "active" | "robot" | "local" | "current";
+  /** What the file's A drives. Default: the robot's setting. "joint4" is joint 4 as an axis of its
+   *  own; "aux" uses auxDeviceId / auxAxisIndex. */
+  gcodeAxis?: "default" | "tool" | "joint4" | "aux";
   // HttpRequest
   jsonUrl?: string;
   jsonWaitForResponse?: boolean;
@@ -1148,8 +1175,11 @@ export type ProgramStep = {
   jsonOutbound?: JsonKeyValue[];
   jsonInbound?: JsonInboundMapping[];
   jsonImageOutbound?: JsonImageMapping[];
-  // StartRecording — capture a load cell (loadCellDeviceId/loadCellPin) into this list variable (filled on StopRecording)
+  // StartRecording — adds recordValueExpr to this list every recordIntervalMs (default 100), or captures a load
+  // cell (loadCellDeviceId/loadCellPin) into it, filled on StopRecording. StopRecording — which one (none = all).
   recordVariableName?: string;
+  recordValueExpr?: string;
+  recordIntervalMs?: number;
   // ExportData — write variable(s) to a file; exportColumns reuses the HttpRequest outbound row shape
   exportFormat?: string;   // "csv" | "json"
   exportPath?: string;     // $variable / $time_ms template
@@ -1396,7 +1426,8 @@ export type BuiltProgram = {
   /** When true, all running background programs are stopped when this program finishes. */
   killBackgroundOnStop?: boolean;
   /** The program's preferred editor view, remembered per program. Absent = the app default. */
-  editorMode?: EditorMode;
+  /** The view it opens in; "gcode" = made in the G-code editor (see services/gcodeProgram). */
+  editorMode?: EditorMode | "gcode";
 };
 
 // ── Program-editor services (docs/expressions-and-variables.md) ──────────────
@@ -1487,6 +1518,8 @@ export type ProgramRevision = {
   savedUnixMs: number;
   stepCount: number;
   variableCount: number;
+  /** The controller version that saved it, when known. */
+  controllerVersion?: string | null;
   note?: string;
 };
 
@@ -1847,6 +1880,8 @@ export type RobotStatus = {
   joint2X:     number,   // radial reach (CoreXY stage cartesian.x)
   joint2Z:     number,   // vertical height (CoreXY stage cartesian.z)
   joint4Angle: number,
+  /** Joint 4 drives something other than the tool. */
+  joint4Separate?: boolean,
 
   poseX: number,
   poseY: number,
@@ -1878,7 +1913,7 @@ export type RobotStatus = {
   driverOk: boolean,
   /** Motion board kind ("STB4100" | "SerialStepper"); older controllers omit it (= STB4100). */
   motionDriver?: string,
-  /** Serial step board variant from its firmware ("uno" = Uno + CNC Shield, "anet"); null until seen. */
+  /** Serial step board variant from its firmware ("uno" = Uno + CNC Shield); null until seen. */
   motionBoard?: string | null,
 
   // Merged in RobotConnectService from the cached GetPrograms summary + the per-poll
@@ -2163,4 +2198,30 @@ export type PluginLogPage = {
   totalCount: number;
   start: number;
   logs: string[];
+};
+
+/** Where a G-code file's X0 Y0 Z0 is (a GcodeProgram step's own fields). */
+export type GcodeZeroFields = Pick<ProgramStep, "gcodeZero" | "localId" | "localName">;
+
+/** What a G-code file's A drives (a GcodeProgram step's own fields). */
+export type GcodeAxisFields = Pick<ProgramStep, "gcodeAxis" | "auxDeviceId" | "auxAxisIndex">;
+
+/** What the controller makes of a G-code file (ValidateGcodeFile). Paths are flat x,y,x,y… lists. */
+export type GcodeCheck = {
+  valid: boolean;
+  /** The first line that cannot be run. */
+  error?: string | null;
+  line?: number;
+  lines: number;
+  moves: number;
+  seconds: number;
+  notes: string[];
+  min?: number[] | null;
+  max?: number[] | null;
+  cutPaths: number[][];
+  rapidPaths: number[][];
+  /** What A is measured in. */
+  axisUnit?: "deg" | "mm";
+  /** The run in 3D (missing on an older controller). */
+  path?: { fields: string[]; data: number[]; /** What A drives. */ axis?: "tool" | "joint4" | "aux"; zero: { x: number; y: number; z: number; rx: number; ry: number; rz: number } } | null;
 };

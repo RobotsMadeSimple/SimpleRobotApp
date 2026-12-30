@@ -1,3 +1,4 @@
+import { AfterPaint } from "@/src/components/ui/AfterPaint";
 import { ActionButton } from "@/src/components/ui/ActionButton";
 import { DeleteIconButton } from "@/src/components/ui/DeleteIconButton";
 import { appAlert } from "@/src/components/ui/AppAlert";
@@ -5,13 +6,13 @@ import { AnimatedPressable } from "@/src/components/ui/AnimatedPressable";
 import { useBuiltPrograms, useConnected, usePoints, useProgramSummaries } from "@/src/providers/RobotProvider";
 import { LocalProgramService } from "@/src/services/LocalProgramService";
 import { isNotImplementedCommand, robotClient } from "@/src/services/RobotConnectService";
-import { BuiltProgram, EditorMode, ListElementType, PluginStepContribution, Point, ProgramStep, ProgramVariable, StepType, ValidationProblem, imageDataUri, isStepEnabled, variableList } from "@/src/models/robotModels";
+import { editorView, setEditorView } from "@/src/services/editorView";
+import { BuiltProgram, EditorMode, ListElementType, PluginStepContribution, Point, ProgramStep, ProgramVariable, StepType, ValidationProblem, isStepEnabled, pointText, variableList } from "@/src/models/robotModels";
 import { findStep, mapStepTree, walkSteps } from "@/src/models/stepTree";
 import { router, useLocalSearchParams, useFocusEffect } from "expo-router";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import {
   ArrowLeft,
-  Camera,
   Check,
   ChevronDown,
   ChevronRight,
@@ -26,7 +27,6 @@ import {
   Copy,
   Cpu,
   History as HistoryIcon,
-  ImagePlus,
   MousePointerClick,
   Plus,
   Power,
@@ -41,14 +41,11 @@ import {
   BookOpen,
 } from "lucide-react-native";
 import { openManual, openStepReference } from "@/src/docs/navigation";
-import * as ImagePicker from "expo-image-picker";
-import * as ImageManipulator from "expo-image-manipulator";
 import React, { SetStateAction, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ActivityIndicator,
   BackHandler,
   Dimensions,
-  Image,
   Modal,
   Pressable,
   ScrollView,
@@ -60,6 +57,8 @@ import {
   View,
 } from "react-native";
 
+import { MetaRow, ProgramMetaCard } from "@/src/components/ui/builder/ProgramMetaCard";
+import { styles } from "@/src/components/ui/builder/screenStyles";
 import { StepConfigModal } from "@/src/components/ui/builder/StepConfigModal";
 import { StepTypePicker } from "@/src/components/ui/builder/StepTypePicker";
 import { usePluginContributions } from "@/src/components/ui/builder/usePluginContributions";
@@ -94,6 +93,7 @@ import { ProblemsPill, ValidationPanel } from "@/src/components/ui/builder/Valid
 import { ExpressionEnvProvider } from "@/src/components/ui/builder/expressions/ExpressionEnv";
 import { ActiveFieldProvider } from "@/src/components/ui/builder/expressions/ActiveField";
 import { PropertiesSection } from "@/src/components/ui/builder/expressions/PropertiesSection";
+import { monitorProgramHref } from "@/src/services/gcodeProgram";
 import { accents, colors, InfoTip, PageHeader, radii, shadows, spacing, type } from "@/src/components/ui/kit";
 
 /**
@@ -330,6 +330,11 @@ function useProgressiveReveal(total: number) {
   return done ? total : Math.min(count, total);
 }
 
+/** The saved Blocks / Text choice. A G-code program opened here ("Add other steps") starts in blocks. */
+function builderView(p: BuiltProgram | null | undefined): EditorMode | undefined {
+  return p?.editorMode === "gcode" ? "blocks" : p?.editorMode;
+}
+
 export default function BuilderScreen() {
   const { name: editName, isRoutine: isRoutineParam, isBackground: isBackgroundParam, source: sourceParam, callerName: callerNameParam } = useLocalSearchParams<{ name?: string; isRoutine?: string; isBackground?: string; source?: string; callerName?: string }>();
   const builtPrograms = useBuiltPrograms();
@@ -389,9 +394,9 @@ export default function BuilderScreen() {
   const [contextPickerOpen,  setContextPickerOpen]  = useState(false);
 
   const [programId, setProgramId]     = useState<string | undefined>(existing?.id);
-  // Blocks | Text — the program's preferred view (BuiltProgram.editorMode). A view switch is
-  // not an edit: it is kept out of the undo document and saved with the program.
-  const [editorMode, setEditorMode]   = useState<EditorMode>(existing?.editorMode ?? "blocks");
+  // Blocks | Text — the view last chosen on this device, else the program's own
+  // (BuiltProgram.editorMode). A view switch is not an edit: it is kept out of the undo document.
+  const [editorMode, setEditorMode]   = useState<EditorMode>(() => editorView() ?? builderView(existing) ?? "blocks");
   const breakpoints = useBreakpoints(programId);
   const [coverImage, setCoverImage]   = useState<string | null>(null);
   const [localLoading, setLocalLoading] = useState(isLocalMode && !!editName);
@@ -422,7 +427,7 @@ export default function BuilderScreen() {
         history.reset(loaded);
         markSaved(loaded);
         if (prog.id) setProgramId(prog.id);
-        if (prog.editorMode) setEditorMode(prog.editorMode);
+        { const view = editorView() ?? builderView(prog); if (view) setEditorMode(view); }
       }
       if (img) setCoverImage(img);
       setLocalLoading(false);
@@ -454,69 +459,12 @@ export default function BuilderScreen() {
       history.reset(loaded);
       markSaved(loaded);
       if (existing.id) setProgramId(existing.id);
-      if (existing.editorMode) setEditorMode(existing.editorMode);
+      { const view = editorView() ?? builderView(existing); if (view) setEditorMode(view); }
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [existing?.name]);
 
   // ── Cover image helpers ────────────────────────────────────────────────────
-
-  async function processImage(uri: string): Promise<string> {
-    // Get image dimensions so we can square-crop from the centre
-    const info = await ImageManipulator.manipulateAsync(uri, [], { base64: false });
-    const { width, height } = info;
-    const side = Math.min(width, height);
-    const cropActions: ImageManipulator.Action[] = [
-      {
-        crop: {
-          originX: Math.floor((width  - side) / 2),
-          originY: Math.floor((height - side) / 2),
-          width:  side,
-          height: side,
-        },
-      },
-      { resize: { width: 400, height: 400 } },
-    ];
-    const result = await ImageManipulator.manipulateAsync(uri, cropActions, {
-      compress: 0.72,
-      format: ImageManipulator.SaveFormat.JPEG,
-      base64: true,
-    });
-    return result.base64!;
-  }
-
-  async function pickFromCamera() {
-    const perm = await ImagePicker.requestCameraPermissionsAsync();
-    if (!perm.granted) {
-      appAlert("Permission needed", "Camera access is required to take a photo.");
-      return;
-    }
-    const result = await ImagePicker.launchCameraAsync({
-      allowsEditing: true,
-      aspect: [1, 1],
-      quality: 1,
-    });
-    if (result.canceled) return;
-    const b64 = await processImage(result.assets[0].uri);
-    setCoverImage(b64);
-  }
-
-  async function pickFromLibrary() {
-    const perm = await ImagePicker.requestMediaLibraryPermissionsAsync();
-    if (!perm.granted) {
-      appAlert("Permission needed", "Photo library access is required.");
-      return;
-    }
-    const result = await ImagePicker.launchImageLibraryAsync({
-      allowsEditing: true,
-      aspect: [1, 1],
-      quality: 1,
-      mediaTypes: "images",
-    });
-    if (result.canceled) return;
-    const b64 = await processImage(result.assets[0].uri);
-    setCoverImage(b64);
-  }
 
   // ── Clipboard ─────────────────────────────────────────────────────────────
 
@@ -934,6 +882,14 @@ export default function BuilderScreen() {
     setSteps(prev => removeStepsById(prev, new Set([id])));
   }
 
+  function confirmDeleteStep(step: ProgramStep) {
+    const inside = bodyFrames(step).length > 0 ? " and everything inside it" : "";
+    appAlert("Delete Step", `Remove "${step.name?.trim() || stepLabel(step, allPoints)}"${inside}?`, [
+      { text: "Cancel", style: "cancel" },
+      { text: "Delete", style: "destructive", onPress: () => deleteStep(step.id) },
+    ]);
+  }
+
   function toggleStepEnabled(step: ProgramStep) {
     updateStep({ ...step, enabled: isStepEnabled(step) ? false : undefined });
   }
@@ -1153,6 +1109,8 @@ export default function BuilderScreen() {
   // rather than the list. Local drafts and routines aren't monitorable — the
   // monitor resolves programs out of the robot repository.
   const isFirstSave = !editName && !isLocalMode && !isRoutineMode;
+  // A saved robot program's builder sits under its monitor page, so leaving goes back there.
+  const monitored = !!editName && !isLocalMode && !isRoutineMode;
 
   async function handleSave() {
     if (saving) return;
@@ -1163,10 +1121,11 @@ export default function BuilderScreen() {
         // Kick the repository refresh off but don't await it — the monitor
         // resolves the program itself if it arrives before the fetch lands.
         robotClient.getBuiltPrograms().catch(() => {});
-        router.replace(`/(tabs)/program/monitor-program?name=${encodeURIComponent(programName.trim())}`);
+        router.replace(monitorProgramHref(programName.trim()) as never);
         return;
       }
-      router.back();
+      if (monitored) router.dismissTo(monitorProgramHref(programName.trim()) as never);
+      else router.back();
     }
     finally { setSaving(false); }
   }
@@ -1179,18 +1138,20 @@ export default function BuilderScreen() {
     // A routine opened from a program's "Enter" (callerName set) returns straight
     // to that calling program — one step back in history — instead of jumping to
     // the Routines list it was never navigated through. Otherwise, go to the
-    // program list this program belongs to rather than retracing history.
-    const listHref = headerCrumbs[headerCrumbs.length - 2].href as string;
-    const leaveBuilder = (callerNameParam && router.canGoBack())
-      ? () => router.back()
-      : () => router.dismissTo(listHref as never);
+    // page this one sits under (the program's monitor page, or the list for a
+    // new or local program) rather than retracing history.
+    const parentHref = headerCrumbs[headerCrumbs.length - 2].href as string;
+    const leaveBuilder = (savedAs?: string) => {
+      if (callerNameParam && router.canGoBack()) router.back();
+      else router.dismissTo((savedAs && !isLocalMode && !isRoutineMode ? monitorProgramHref(savedAs) : parentHref) as never);
+    };
     if (!isDirty) { leaveBuilder(); return; }
     appAlert(
       "Unsaved Changes",
       "You have unsaved changes. Exit without saving?",
       [
-        { text: "Save & Exit", onPress: async () => { if (await save()) leaveBuilder(); } },
-        { text: "Discard",     style: "destructive", onPress: leaveBuilder },
+        { text: "Save & Exit", onPress: async () => { if (await save()) leaveBuilder(programName.trim()); } },
+        { text: "Discard",     style: "destructive", onPress: () => leaveBuilder() },
         { text: "Cancel",      style: "cancel" },
       ]
     );
@@ -1207,13 +1168,17 @@ export default function BuilderScreen() {
   // prompt as the Exit button rather than navigating straight away.
   function guardedNavigate(href: string) {
     if (selectMode) exitSelect();
-    if (!isDirty) { router.navigate(href as never); return; }
+    const go = (savedAs?: string) => {
+      if (monitored && href === monitorProgramHref(editName!)) router.dismissTo((savedAs ? monitorProgramHref(savedAs) : href) as never);
+      else router.navigate(href as never);
+    };
+    if (!isDirty) { go(); return; }
     appAlert(
       "Unsaved Changes",
       "You have unsaved changes. Leave without saving?",
       [
-        { text: "Save & Leave", onPress: async () => { if (await save()) router.navigate(href as never); } },
-        { text: "Discard",      style: "destructive", onPress: () => router.navigate(href as never) },
+        { text: "Save & Leave", onPress: async () => { if (await save()) go(programName.trim()); } },
+        { text: "Discard",      style: "destructive", onPress: () => go() },
         { text: "Cancel",       style: "cancel" },
       ]
     );
@@ -1367,6 +1332,7 @@ export default function BuilderScreen() {
     exitSelect();
     if (mode === "text") setScopeStack([]);
     setEditorMode(mode);
+    setEditorView(mode);
   }
 
   // A parsed text program becomes the document in ONE undoable edit.
@@ -1464,115 +1430,25 @@ export default function BuilderScreen() {
   ) : null;
 
   const metaSection = (
-    <View style={styles.metaCard}>
-      <TextInput
-        style={styles.nameInput}
-        value={programName}
-        onChangeText={setProgramName}
-        placeholder={isRoutineMode ? "Routine name…" : isBackgroundMode ? "Background program name…" : "Program name…"}
-        placeholderTextColor={colors.textFaint}
-        returnKeyType="next"
-      />
-      <View style={styles.metaSep} />
-      <TextInput
-        style={styles.descInput}
-        value={description}
-        onChangeText={setDescription}
-        placeholder="Description (optional)"
-        placeholderTextColor={colors.textFaint}
-        returnKeyType="done"
-      />
-      <View style={styles.metaSep} />
-
-      {/* Cover image row — hidden for routines and background programs */}
-      {!isRoutineMode && !isBackgroundMode && (
-        <>
-          <View style={styles.imageRow}>
-            <View style={styles.imagePreviewWrap}>
-              {coverImage ? (
-                <Image
-                  source={{ uri: imageDataUri(coverImage)! }}
-                  style={styles.imagePreview}
-                />
-              ) : (
-                <View style={styles.imagePreviewPlaceholder}>
-                  <ImagePlus size={22} color={colors.borderStrong} />
-                </View>
-              )}
+    <ProgramMetaCard
+      name={programName} onName={setProgramName}
+      namePlaceholder={isRoutineMode ? "Routine name…" : isBackgroundMode ? "Background program name…" : "Program name…"}
+      description={description} onDescription={setDescription}
+      image={coverImage} onImage={isRoutineMode || isBackgroundMode ? undefined : setCoverImage}
+    >
+      {!isLocalMode && (
+        <MetaRow icon={SlidersHorizontal} label="Program Settings" onPress={() => setSettingsModalOpen(true)}
+          trailing={isBackgroundMode && (
+            <View style={{ backgroundColor: colors.successSoft, borderRadius: 6, paddingHorizontal: 7, paddingVertical: 2 }}>
+              <Text style={{ fontSize: 10, fontWeight: "700", color: colors.success }}>BACKGROUND</Text>
             </View>
-            <View style={styles.imageActions}>
-              <TouchableOpacity style={styles.imageBtn} onPress={pickFromCamera} activeOpacity={0.75}>
-                <Camera size={15} color={colors.accent} />
-                <Text style={styles.imageBtnText}>Camera</Text>
-              </TouchableOpacity>
-              <TouchableOpacity style={styles.imageBtn} onPress={pickFromLibrary} activeOpacity={0.75}>
-                <ImagePlus size={15} color={colors.accent} />
-                <Text style={styles.imageBtnText}>Photo Library</Text>
-              </TouchableOpacity>
-            </View>
-          </View>
-          {!isLocalMode && (
-            <>
-              <View style={styles.metaSep} />
-              <TouchableOpacity
-                style={{ flexDirection: "row", alignItems: "center", gap: spacing.sm, paddingHorizontal: spacing.lg, paddingVertical: spacing.md }}
-                onPress={() => setSettingsModalOpen(true)}
-                activeOpacity={0.7}
-              >
-                <SlidersHorizontal size={16} color={colors.textMuted} />
-                <Text style={{ fontSize: 13, fontWeight: "600", color: colors.textSecondary, flex: 1 }}>Program Settings</Text>
-                {isBackgroundMode && (
-                  <View style={{ backgroundColor: colors.successSoft, borderRadius: 6, paddingHorizontal: 7, paddingVertical: 2 }}>
-                    <Text style={{ fontSize: 10, fontWeight: "700", color: colors.success }}>BACKGROUND</Text>
-                  </View>
-                )}
-                <ChevronRight size={15} color={colors.textFaint} />
-              </TouchableOpacity>
-            </>
-          )}
-        </>
+          )} />
       )}
-
-      {/* Settings button for routines/background programs (no image row) */}
-      {!isLocalMode && (isRoutineMode || isBackgroundMode) && (
-        <>
-          <View style={styles.metaSep} />
-          <TouchableOpacity
-            style={{ flexDirection: "row", alignItems: "center", gap: spacing.sm, paddingHorizontal: spacing.lg, paddingVertical: spacing.md }}
-            onPress={() => setSettingsModalOpen(true)}
-            activeOpacity={0.7}
-          >
-            <SlidersHorizontal size={16} color={colors.textMuted} />
-            <Text style={{ fontSize: 13, fontWeight: "600", color: colors.textSecondary, flex: 1 }}>Program Settings</Text>
-            {isBackgroundMode && (
-              <View style={{ backgroundColor: colors.successSoft, borderRadius: 6, paddingHorizontal: 7, paddingVertical: 2 }}>
-                <Text style={{ fontSize: 10, fontWeight: "700", color: colors.success }}>BACKGROUND</Text>
-              </View>
-            )}
-            <ChevronRight size={15} color={colors.textFaint} />
-          </TouchableOpacity>
-        </>
-      )}
-
-      {/* Variable context picker — routine mode only */}
       {isRoutineMode && (
-        <>
-          <View style={styles.metaSep} />
-          <TouchableOpacity
-            style={{ flexDirection: "row", alignItems: "center", gap: spacing.sm, paddingHorizontal: spacing.lg, paddingVertical: spacing.md }}
-            onPress={() => setContextPickerOpen(true)}
-            activeOpacity={0.7}
-          >
-            <ChevronsRight size={16} color={colors.textMuted} />
-            <Text style={{ fontSize: 13, fontWeight: "600", color: colors.textSecondary, flex: 1 }}>Variable Context</Text>
-            <Text style={{ fontSize: 12, color: contextProgramName ? colors.accent : colors.textFaint, maxWidth: 160 }} numberOfLines={1}>
-              {contextProgramName ?? "None"}
-            </Text>
-            <ChevronRight size={15} color={colors.textFaint} />
-          </TouchableOpacity>
-        </>
+        <MetaRow icon={ChevronsRight} label="Variable Context" value={contextProgramName ?? "None"}
+          valueTone={contextProgramName ? "accent" : "muted"} onPress={() => setContextPickerOpen(true)} />
       )}
-    </View>
+    </ProgramMetaCard>
   );
 
   const variablesSection = (
@@ -1603,7 +1479,12 @@ export default function BuilderScreen() {
                     <Text style={styles.varName}>${v.name}</Text>
                     {/* One chip for every list, labelled by what its elements are —
                         that is what decides how the variable is indexed. */}
-                    {vList && (
+                    {v.isPoint && (
+                      <View style={{ backgroundColor: accents.cyanSoft, borderRadius: 4, paddingHorizontal: 5, paddingVertical: 1, borderWidth: 1, borderColor: accents.cyanBorder }}>
+                        <Text style={{ fontSize: 9, fontWeight: "700", color: accents.cyan, letterSpacing: 0.3 }}>POINT</Text>
+                      </View>
+                    )}
+                    {vList && !v.isPoint && (
                       <View style={{ backgroundColor: LIST_CHIP[vList.elementType].bg, borderRadius: 4, paddingHorizontal: 5, paddingVertical: 1, borderWidth: 1, borderColor: LIST_CHIP[vList.elementType].border }}>
                         <Text style={{ fontSize: 9, fontWeight: "700", color: LIST_CHIP[vList.elementType].color, letterSpacing: 0.3 }}>
                           {LIST_CHIP[vList.elementType].label}
@@ -1668,7 +1549,7 @@ export default function BuilderScreen() {
                   ) : v.description ? (
                     <Text style={styles.varDesc}>{v.description}</Text>
                   ) : vList ? (
-                    <Text style={styles.varDesc}>{describeList(vList)}</Text>
+                    <Text style={styles.varDesc}>{v.isPoint ? `Starts at ${pointText(v)}` : describeList(vList)}</Text>
                   ) : v.isBoolean ? (
                     <InitialValue v={v} />
                   ) : v.isStopwatch ? (
@@ -1901,6 +1782,7 @@ export default function BuilderScreen() {
                   drag={dragHandlers}
                   onEdit={() => { setEditingStep(step); setConfigOpen(true); }}
                   onCopy={() => setClipboard([detachedCopy(step)])}
+                  onDelete={() => confirmDeleteStep(step)}
                   onMore={() => setRowMenu(step)}
                   onToggleEnabled={() => toggleStepEnabled(step)}
                   onInsertAfter={() => openTypePicker(atScope(r.scope, r.index + 1))}
@@ -2045,7 +1927,8 @@ export default function BuilderScreen() {
   const rootStepCount = steps.length;
   const blockStepsLabel = `${currentSteps.length} step${currentSteps.length !== 1 ? "s" : ""} in this block`;
   const programSubtitle =
-    `${programName.trim() ? programName.trim() : "Untitled"} · ${rootStepCount} step${rootStepCount !== 1 ? "s" : ""}` +
+    // On a wide screen the trail already names a saved program.
+    `${isWide && monitored ? "" : `${programName.trim() || "Untitled"} · `}${rootStepCount} step${rootStepCount !== 1 ? "s" : ""}` +
     `${variables.length > 0 ? ` · ${variables.length} variable${variables.length !== 1 ? "s" : ""}` : ""}` +
     `${isDirty ? " · unsaved changes" : ""}`;
   // Narrow has a single header, so inside a block it reads the block's step count. Wide keeps the
@@ -2059,6 +1942,7 @@ export default function BuilderScreen() {
       : isLocalMode
         ? [{ label: "Local Programs", href: "/(tabs)/program/phone-programs" }]
         : [{ label: "Programs", href: "/(tabs)/program/robot-programs" }]),
+    ...(monitored ? [{ label: isWide ? editName! : "Monitor", href: monitorProgramHref(editName!) }] : []),
     { label: builderTitle },
   ];
 
@@ -2193,9 +2077,11 @@ export default function BuilderScreen() {
               showsVerticalScrollIndicator={false}
               keyboardShouldPersistTaps="handled"
             >
-              {metaSection}
-              {variablesSection}
-              {pointsSection}
+              <AfterPaint>
+                {metaSection}
+                {variablesSection}
+                {pointsSection}
+              </AfterPaint>
             </ScrollView>
             <View style={styles.widePaneRight}>
               {searchBar && <View style={styles.searchWrap}>{searchBar}</View>}
@@ -2227,7 +2113,7 @@ export default function BuilderScreen() {
                     <InfoTip text="Tap Add Step to open the block picker — blocks are grouped by category. Drag a step by its bar to move it, also into and out of blocks opened with their chevron. ⋮ on a step runs from it or sets a breakpoint. Long-press to select several, then copy, cut, disable, wrap them in a Loop, If or Try, or save them as a routine." />
                   </View>
                 )}
-                {stepsSection}
+                <AfterPaint>{stepsSection}</AfterPaint>
               </ScrollView>
             </View>
           </View>
@@ -2245,7 +2131,7 @@ export default function BuilderScreen() {
             onScroll={e => { scrollYRef.current = e.nativeEvent.contentOffset.y; }}
             scrollEventThrottle={16}
           >
-            {stepsSection}
+            <AfterPaint>{stepsSection}</AfterPaint>
           </ScrollView>
 
           {narrowFooter}
@@ -2261,9 +2147,11 @@ export default function BuilderScreen() {
         onScroll={e => { scrollYRef.current = e.nativeEvent.contentOffset.y; }}
         scrollEventThrottle={16}
       >
-        {metaSection}
-        {variablesSection}
-        {pointsSection}
+        <AfterPaint>
+          {metaSection}
+          {variablesSection}
+          {pointsSection}
+        </AfterPaint>
 
         {/* Steps (root level) */}
         <View style={styles.sectionLabelRow}>
@@ -2273,7 +2161,7 @@ export default function BuilderScreen() {
           {modeToggle}
           <InfoTip text="Tap Add Step to open the block picker — blocks are grouped by category. Drag a step by its bar to move it, also into and out of blocks opened with their chevron. ⋮ on a step runs from it or sets a breakpoint. Long-press to select several, then copy, cut, disable, wrap them in a Loop, If or Try, or save them as a routine." />
         </View>
-        {stepsSection}
+        <AfterPaint>{stepsSection}</AfterPaint>
       </ScrollView>
 
       {narrowFooter}
@@ -2311,11 +2199,6 @@ export default function BuilderScreen() {
                 () => { const loc = locateStep(steps, m.id); const f = bodyFrames(m)[0]; if (loc && f) setScopeStack([...loc.scope, { ...f, stepId: m.id }]); })}
               {item("Step help", "Open this step's page in the programming manual",
                 <BookOpen size={17} color={colors.textSecondary} />, () => openStepReference(m.type))}
-              {item("Delete step", "Remove it and everything inside it",
-                <Trash2 size={17} color={colors.danger} />, () => appAlert("Delete Step", "Remove this step?", [
-                  { text: "Cancel", style: "cancel" },
-                  { text: "Delete", style: "destructive", onPress: () => deleteStep(m.id) },
-                ]), true)}
             </View>
           );
         })()}
@@ -2559,391 +2442,3 @@ function applyCncFieldsById(steps: ProgramStep[], id: string, src: ProgramStep):
   return steps.map(root => mapStepTree(root, s => s.id !== id ? s
     : { ...s, cncDxfFile: src.cncDxfFile, cncSafeZ: src.cncSafeZ, cncSpec: src.cncSpec, cncProgramSteps: src.cncProgramSteps }));
 }
-
-// ── Styles ────────────────────────────────────────────────────────────────────
-
-const styles = StyleSheet.create({
-  container: { flex: 1, backgroundColor: colors.background },
-  content:   { padding: spacing.lg, paddingBottom: spacing.xxl, gap: spacing.md },
-
-  // ── Wide (desktop) two-pane layout ──────────────────────────────────────────
-  wideRow: {
-    flex: 1, flexDirection: "row",
-    width: "100%", maxWidth: 1200, alignSelf: "center",
-  },
-  widePaneLeft: {
-    width: 380, flexGrow: 0, flexShrink: 0,
-    borderRightWidth: StyleSheet.hairlineWidth, borderRightColor: colors.border,
-  },
-  widePaneLeftContent: { padding: spacing.lg, paddingBottom: spacing.xxl, gap: spacing.md },
-  widePaneRight: { flex: 1 },
-  wideStepsContent: { width: "100%", maxWidth: 720, alignSelf: "center" },
-  // Compact header-slot save buttons (wide layout only).
-  headerSaveBtn: {
-    flexDirection: "row", alignItems: "center", justifyContent: "center",
-    gap: spacing.sm, backgroundColor: colors.accent, borderRadius: radii.md,
-    paddingVertical: spacing.sm, paddingHorizontal: 20, minWidth: 96,
-    ...shadows.soft,
-  },
-  headerSaveText: { fontSize: 14, fontWeight: "700", color: colors.onAccent },
-  headerUploadBtn: {
-    flexDirection: "row", alignItems: "center", justifyContent: "center",
-    gap: spacing.sm, backgroundColor: colors.successSoft, borderRadius: radii.md,
-    borderWidth: 1.5, borderColor: "#86efac",
-    paddingVertical: spacing.sm, paddingHorizontal: 14,
-  },
-  headerUploadText: { fontSize: 13, fontWeight: "600", color: colors.success },
-
-  // Multi-select toolbar
-  selectBar: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 10,
-    paddingHorizontal: 14,
-    paddingVertical: 10,
-    backgroundColor: colors.surface,
-    borderBottomWidth: StyleSheet.hairlineWidth,
-    borderBottomColor: colors.border,
-  },
-  selectCount: { fontSize: 15, fontWeight: "700", color: colors.text },
-  selectActions: { flex: 1 },
-  selectActionsContent: { gap: spacing.sm, alignItems: "center", flexGrow: 1, justifyContent: "flex-end" },
-  selectAction: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 5,
-    paddingHorizontal: 10,
-    paddingVertical: spacing.sm,
-    borderRadius: radii.sm,
-    backgroundColor: colors.background,
-  },
-  selectActionText: { fontSize: 13, fontWeight: "700", color: colors.accent },
-  selectActionDisabled: { opacity: 0.4 },
-
-  metaCard: {
-    backgroundColor: colors.surface,
-    borderRadius: radii.lg,
-    overflow: "hidden",
-    ...shadows.soft,
-  },
-  nameInput: {
-    fontSize: 17, fontWeight: "700", color: colors.text,
-    paddingHorizontal: spacing.lg, paddingVertical: 14,
-  },
-  metaSep:  { height: StyleSheet.hairlineWidth, backgroundColor: colors.border },
-  descInput: {
-    fontSize: 14, color: colors.textMuted,
-    paddingHorizontal: spacing.lg, paddingVertical: spacing.md,
-  },
-
-  // Cover image row
-  imageRow: {
-    flexDirection: "row", alignItems: "center",
-    paddingHorizontal: spacing.lg, paddingVertical: spacing.md, gap: 14,
-  },
-  imagePreviewWrap: {
-    width: 72, height: 72, borderRadius: radii.md, overflow: "hidden",
-  },
-  imagePreview: { width: 72, height: 72 },
-  imagePreviewPlaceholder: {
-    width: 72, height: 72, borderRadius: radii.md,
-    backgroundColor: colors.background, borderWidth: 1.5,
-    borderColor: colors.border, borderStyle: "dashed",
-    justifyContent: "center", alignItems: "center",
-  },
-  imageActions: { flex: 1, gap: spacing.sm },
-  imageBtn: {
-    flexDirection: "row", alignItems: "center", gap: spacing.sm,
-    borderWidth: 1.5, borderColor: colors.accentBorder, borderRadius: radii.sm,
-    paddingVertical: spacing.sm, paddingHorizontal: spacing.md,
-    backgroundColor: colors.accentSoft,
-  },
-  imageBtnText: { fontSize: 13, fontWeight: "600", color: colors.accent },
-
-  sectionLabel: {
-    fontSize: 11, fontWeight: "700", color: colors.textMuted, letterSpacing: 0.8,
-  },
-  sectionLabelRow: { flexDirection: "row", alignItems: "center", gap: spacing.sm },
-  headerExitBtn: {
-    flexDirection: "row", alignItems: "center", gap: spacing.xs + 2,
-    backgroundColor: colors.surface,
-    borderWidth: 1, borderColor: colors.border,
-    borderRadius: radii.sm,
-    paddingHorizontal: spacing.md, paddingVertical: spacing.sm,
-  },
-  headerExitText: { color: colors.textSecondary, fontSize: 13, fontWeight: "600" },
-  sectionCount: {
-    fontSize: 11, fontWeight: "700", color: colors.textFaint,
-    backgroundColor: colors.surface, borderRadius: radii.pill,
-    paddingHorizontal: spacing.sm, paddingVertical: 1,
-  },
-
-  emptySteps: {
-    backgroundColor: colors.surface, borderRadius: radii.lg, paddingVertical: spacing.xxl,
-    alignItems: "center", gap: spacing.sm,
-    ...shadows.soft,
-  },
-  emptyStepsText: { fontSize: 14, color: colors.textFaint },
-  emptyStepsHint: {
-    fontSize: 12.5, color: colors.textFaint, textAlign: "center",
-    paddingHorizontal: spacing.xl, lineHeight: 17, opacity: 0.85,
-  },
-
-  // ── Variables card ──────────────────────────────────────────────────────────
-
-  variablesCard: {
-    backgroundColor: colors.surface, borderRadius: radii.lg, overflow: "hidden",
-    ...shadows.soft,
-    paddingVertical: spacing.xs,
-  },
-  varRow: {
-    flexDirection: "row", alignItems: "center", gap: 10,
-    paddingHorizontal: 14, paddingVertical: 10,
-  },
-  varSep: { height: StyleSheet.hairlineWidth, backgroundColor: colors.border, marginHorizontal: 14 },
-  varInfo: { flex: 1, minWidth: 0 },
-  // Purple is the variables/routine accent used throughout this screen (name,
-  // "fx" computed-value badge, Add Variable, paste) — now the kit's accents.purple.
-  varName: { fontSize: 14, fontWeight: "700", color: accents.purple },
-  varDesc: { fontSize: 12, color: colors.textFaint },
-  varEmptyText: {
-    fontSize: 13, color: colors.textFaint, paddingHorizontal: 14, paddingVertical: spacing.md,
-    lineHeight: 18,
-  },
-  varAddBtn: {
-    flexDirection: "row", alignItems: "center", gap: 6,
-    paddingHorizontal: 14, paddingVertical: spacing.md,
-  },
-  varAddBtnBorder: {
-    borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.border,
-  },
-  varAddText: { fontSize: 13, fontWeight: "600", color: accents.purple },
-
-  // Program-point row's Teach / Re-teach affordance.
-  pointTeachBtn: {
-    flexDirection: "row", alignItems: "center", gap: 4,
-    paddingHorizontal: 8, paddingVertical: 5,
-    borderRadius: radii.sm, backgroundColor: colors.accentSoft,
-  },
-  pointTeachText: { fontSize: 12, fontWeight: "700", color: colors.accent },
-
-  // ── Step cards ──────────────────────────────────────────────────────────────
-
-  stepsList: {
-    // each StepRow is its own card; InsertDivider provides spacing
-  },
-  dropAbove: { borderTopWidth: 2.5, borderTopColor: colors.accent },
-  dropBelow: { borderBottomWidth: 2.5, borderBottomColor: colors.accent },
-  // A body shown inline: its header row, and the cap that closes the block.
-  bodyHeader: {
-    flexDirection: "row", alignItems: "center", gap: 8,
-    paddingVertical: 6, paddingRight: 4,
-  },
-  bodyBadge: { paddingHorizontal: 7, paddingVertical: 3, borderRadius: 5 },
-  bodyBadgeText: { fontSize: 10, fontWeight: "800", letterSpacing: 0.5, color: colors.onAccent },
-  bodyText: { fontSize: 12, color: colors.textSecondary },
-  bodyEmpty: { fontSize: 12, color: colors.textFaint, fontStyle: "italic" },
-  bodyAddBtn: {
-    width: 20, height: 20, borderRadius: 10, alignItems: "center", justifyContent: "center",
-    backgroundColor: colors.accentSoft, borderWidth: 1, borderColor: colors.accentBorder,
-  },
-  bodyPasteBtn: {
-    width: 20, height: 20, borderRadius: 10, alignItems: "center", justifyContent: "center",
-    backgroundColor: accents.purpleSoft, borderWidth: 1, borderColor: accents.purpleBorder,
-  },
-  blockEnd: {
-    height: 8, marginTop: 2, borderLeftWidth: 2, borderBottomWidth: 2, borderBottomLeftRadius: 8,
-    width: 28, opacity: 0.6,
-  },
-  // Step search
-  searchBar: {
-    flexDirection: "row", alignItems: "center", gap: 8,
-    backgroundColor: colors.surface, borderRadius: radii.md, borderWidth: 1, borderColor: colors.border,
-    paddingHorizontal: 10, paddingVertical: 4,
-  },
-  searchInput: { flex: 1, fontSize: 14, color: colors.text, paddingVertical: 6 },
-  searchWrap: { paddingHorizontal: spacing.lg, paddingVertical: spacing.sm, width: "100%", maxWidth: 720, alignSelf: "center" },
-  searchCount: { fontSize: 11, fontWeight: "700", color: colors.textMuted },
-  // Row actions sheet
-  menuRow: { flexDirection: "row", alignItems: "center", gap: 12, paddingVertical: 12 },
-  menuLabel: { fontSize: 15, fontWeight: "600", color: colors.text },
-  menuSub: { fontSize: 12, color: colors.textFaint, marginTop: 1 },
-
-  stepCard: {
-    backgroundColor: colors.surface,
-    borderRadius: radii.lg,
-    borderLeftWidth: 4,
-    ...shadows.soft,
-    overflow: "hidden",
-  },
-
-  stepCardHeader: {
-    flexDirection: "row", alignItems: "center",
-    paddingLeft: 10, paddingRight: 10, paddingVertical: 14,
-    gap: 10,
-  },
-
-  stepCardIcon: {
-    width: 36, height: 36, borderRadius: radii.md,
-    justifyContent: "center", alignItems: "center",
-    flexShrink: 0,
-  },
-  stepCardIconSmall: { width: 30, height: 30, borderRadius: radii.md },
-
-  stepCardText:   { flex: 1, minWidth: 0, gap: 1 },
-  stepCardType:   { fontSize: 10, fontWeight: "700", letterSpacing: 0.5 },
-  stepCardName:   { fontSize: 14, fontWeight: "600", color: colors.text },
-  stepCardDetail: { fontSize: 12, color: colors.textMuted },
-  stepCardStatus: { fontSize: 12, color: colors.accentFaded, fontStyle: "italic" },
-  cardAction:     { padding: spacing.xs },
-
-  dragHandle: {
-    paddingHorizontal: 2,
-    justifyContent: "center", alignItems: "center",
-  },
-
-  // Drag visual feedback
-  draggingItem: { opacity: 0.35 },
-  dropTargetItemTop: {
-    borderTopWidth: 2.5,
-    borderTopColor: colors.accent,
-  },
-  dropTargetItemBottom: {
-    borderBottomWidth: 2.5,
-    borderBottomColor: colors.accent,
-  },
-
-  // ── Inner card (inside loop) ─────────────────────────────────────────────────
-
-  innerCard: {
-    flexDirection: "row", alignItems: "center",
-    backgroundColor: colors.surfaceMuted,
-    borderRadius: radii.sm,
-    borderLeftWidth: 3,
-    paddingLeft: 10, paddingRight: spacing.sm, paddingVertical: spacing.md,
-    gap: spacing.sm,
-  },
-
-  // ── Loop expanded body ───────────────────────────────────────────────────────
-
-  loopCardBody: {
-    borderTopWidth: 1,
-    paddingHorizontal: 10,
-    paddingTop: 10,
-    paddingBottom: 6,
-    gap: spacing.xs,
-  },
-  // Purple, matching the variables/routine accent above — no kit token.
-  loopEmptyText: {
-    fontSize: 12, color: "#c4b5fd", fontStyle: "italic",
-    paddingVertical: 6,
-  },
-  loopAddRow: {
-    flexDirection: "row", gap: spacing.sm,
-    paddingTop: spacing.sm, marginTop: 2,
-    borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.border,
-  },
-  loopAddBtn: {
-    flexDirection: "row", alignItems: "center", gap: spacing.xs,
-    paddingVertical: spacing.sm, paddingHorizontal: 10,
-    borderWidth: 1, borderRadius: radii.sm,
-    backgroundColor: "transparent",
-  },
-  loopAddText: { fontSize: 12, fontWeight: "600" },
-
-  // Insert divider
-  insertDivider: {
-    flexDirection: "row", alignItems: "center",
-    paddingHorizontal: 14, paddingVertical: 2, gap: 6,
-  },
-  insertDividerInner: { paddingHorizontal: spacing.sm, paddingVertical: 1 },
-  insertLine: { flex: 1, height: 1, backgroundColor: colors.border },
-  insertBtn: {
-    width: 18, height: 18, borderRadius: radii.sm,
-    backgroundColor: colors.accentSoft, borderWidth: 1, borderColor: colors.accentBorder,
-    justifyContent: "center", alignItems: "center",
-  },
-  insertPasteBtn: {
-    width: 18, height: 18, borderRadius: radii.sm,
-    backgroundColor: accents.purpleSoft, borderWidth: 1, borderColor: accents.purpleBorder,
-    justifyContent: "center", alignItems: "center",
-  },
-
-  addRow: {
-    flexDirection: "row", gap: 10,
-  },
-  addCard: {
-    flex: 1, flexDirection: "row", alignItems: "center", justifyContent: "center",
-    gap: spacing.sm, borderWidth: 1.5, borderColor: colors.accent, borderRadius: radii.lg,
-    paddingVertical: 14, backgroundColor: "transparent",
-  },
-  addCardText: { fontSize: 14, fontWeight: "600", color: colors.accent },
-  pasteCard: {
-    flexDirection: "row", alignItems: "center", justifyContent: "center",
-    gap: spacing.sm, borderWidth: 1.5, borderColor: accents.purple, borderRadius: radii.lg,
-    paddingVertical: 14, paddingHorizontal: spacing.lg, backgroundColor: "transparent",
-  },
-  pasteCardText: { fontSize: 14, fontWeight: "600", color: accents.purple },
-
-  // ── Scope overlay breadcrumb ───────────────────────────────────────────────
-
-  scopeBreadcrumb: {
-    flexDirection: "row", alignItems: "center", flexWrap: "wrap", gap: spacing.xs,
-    paddingHorizontal: spacing.lg, paddingVertical: spacing.sm,
-    backgroundColor: colors.surface,
-    borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: colors.border,
-  },
-  scopeBreadcrumbRoot: { fontSize: 12, fontWeight: "600", color: colors.accent },
-  scopeBreadcrumbItem: { fontSize: 12, fontWeight: "600", color: colors.textSecondary },
-  scopeBreadcrumbCurrent: { fontSize: 12, fontWeight: "700", color: colors.text },
-
-  // Wide-mode scope header — lives above the steps pane, not the whole screen
-  scopeHeaderWide: { gap: 10, paddingVertical: spacing.sm, flexWrap: "nowrap" },
-  scopeBackBtn: {
-    width: 30, height: 30, borderRadius: radii.md, backgroundColor: colors.background,
-    justifyContent: "center", alignItems: "center", flexShrink: 0,
-  },
-  scopeTrailWrap: {
-    flex: 1, flexDirection: "row", alignItems: "center", flexWrap: "wrap", gap: spacing.xs,
-  },
-  // The block's step count, shown at the right of the wide scope header (moved out of the top bar).
-  scopeStepCount: { fontSize: 13, color: colors.textSecondary, flexShrink: 0, marginLeft: spacing.sm },
-  // Wide bottom action bar — editor tools left, Exit + Save right (mirrors the narrow footer).
-  wideFooterBar: {
-    flexDirection: "row", alignItems: "center", gap: spacing.sm,
-    width: "100%", maxWidth: 1200, alignSelf: "center",
-    paddingHorizontal: spacing.lg, paddingTop: 10, paddingBottom: 12,
-    borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.border,
-    backgroundColor: colors.background,
-  },
-
-  bottomBar: {
-    flexDirection: "row", alignItems: "center", gap: spacing.sm, paddingHorizontal: spacing.md,
-    paddingTop: 10, paddingBottom: 14,
-    backgroundColor: colors.background,
-    borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.border,
-  },
-  footerTools: { flexGrow: 0, flexShrink: 1 },
-  footerToolsContent: { alignItems: "center" },
-  footerUploadBtn: {
-    width: 44, height: 44, borderRadius: radii.md, alignItems: "center", justifyContent: "center",
-    borderWidth: 1.5, borderColor: colors.success, backgroundColor: colors.successSoft,
-  },
-  stopBtn: {
-    width: 48, height: 48, borderRadius: radii.md, backgroundColor: colors.dangerSoft,
-    justifyContent: "center", alignItems: "center",
-  },
-  saveBtn: {
-    flexGrow: 1, flexShrink: 0, minWidth: 104, flexDirection: "row", alignItems: "center", justifyContent: "center",
-    gap: spacing.sm, borderWidth: 1.5, borderColor: colors.accent, borderRadius: radii.md,
-    paddingVertical: spacing.md, backgroundColor: colors.accentSoft,
-  },
-  saveBtnText: { fontSize: 15, fontWeight: "600", color: colors.accent },
-  runBtn: {
-    flex: 1, flexDirection: "row", alignItems: "center", justifyContent: "center",
-    gap: spacing.sm, backgroundColor: colors.accent, borderRadius: radii.md, paddingVertical: spacing.md,
-  },
-  runBtnText: { fontSize: 15, fontWeight: "700", color: colors.onAccent },
-});
-
-

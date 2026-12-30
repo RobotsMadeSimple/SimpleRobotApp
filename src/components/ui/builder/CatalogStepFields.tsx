@@ -74,6 +74,8 @@ export type CatalogStepFieldsProps = {
   skip?: string[];
   /** Custom renderers for keys the generic controls cannot express. */
   special?: Record<string, () => ReactNode>;
+  /** Changes a field's spec for this step (its label, options or variable kinds). */
+  adjust?: (f: FieldSpec) => FieldSpec;
   /** Group captions (default on when the shown fields span several groups). */
   grouped?: boolean;
 };
@@ -83,14 +85,14 @@ export type CatalogStepFieldsProps = {
  * and returns false from `hasCatalogFields`, so callers keep their built-in editor.
  */
 export function CatalogStepFields(props: CatalogStepFieldsProps) {
-  const { step, only, skip, grouped } = props;
+  const { step, only, skip, grouped, adjust } = props;
   const catalog = useStepCatalog();
   const spec = catalog.spec(step.type);
   if (!spec) return null;
   const fields = spec.fields.filter(f =>
     !f.hidden && !BODY_KINDS.has(f.kind)
     && (!only || only.includes(f.key)) && !skip?.includes(f.key)
-    && isFieldShown(f, step, spec));
+    && isFieldShown(f, step, spec)).map(f => adjust?.(f) ?? f);
   if (fields.length === 0) return null;
 
   const groups: { name: string; fields: FieldSpec[] }[] = [];

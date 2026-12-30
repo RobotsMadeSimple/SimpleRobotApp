@@ -1,13 +1,13 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { useFocusEffect } from "expo-router";
-import { Box, ChevronDown, ChevronRight } from "lucide-react-native";
+import { ChevronDown, ChevronRight } from "lucide-react-native";
 import { ReactNode, useCallback, useEffect, useMemo, useState } from "react";
 import { Pressable, StyleSheet, Text, useWindowDimensions, View } from "react-native";
 
-import type { Cell3DOptions, Cell3DPreview, Cell3DSet, Cell3DTarget } from "@/src/components/ui/cell3d/bridge";
+import type { Cell3DPreview, Cell3DSet, Cell3DTarget } from "@/src/components/ui/cell3d/bridge";
 import { Cell3DView } from "@/src/components/ui/cell3d/Cell3DView";
-import { Button, Card, colors, Screen, spacing, type } from "@/src/components/ui/kit";
-import { useIsWide, usePaneLayout } from "@/src/components/ui/responsive";
+import { Card, colors, Screen, spacing, type } from "@/src/components/ui/kit";
+import { usePaneLayout } from "@/src/components/ui/responsive";
 import type { Grid, Point, RobotStack } from "@/src/models/robotModels";
 import { useGrids, usePoints, useStacks } from "@/src/providers/RobotProvider";
 
@@ -191,67 +191,6 @@ export function SpacePreview3D({
 }
 
 /**
- * A Space list page's header switch for its optional 3D view: "3D" shows it, "Hide 3D" hides it.
- * (Points has a 2D map too, so it uses a 2D | 3D | Hide switch instead.)
- */
-export function Space3DToggle({ on, onChange }: { on: boolean; onChange: (v: boolean) => void }) {
-  return (
-    <Button
-      size="sm"
-      variant={on ? "ghost" : "secondary"}
-      label={on ? "Hide 3D" : "3D"}
-      icon={<Box size={15} color={on ? colors.accent : colors.textSecondary} />}
-      onPress={() => onChange(!on)}
-    />
-  );
-}
-
-/** The 3D strip's height on phones (matches the Points map). */
-export const SPACE_LIST_3D_HEIGHT = 300;
-
-/**
- * A Space list page with its optional 3D view: beside the list (half and half) on wide screens,
- * a fixed strip above it on phones. The viewer mounts only while shown and while the screen is
- * focused (a screen under the one on top keeps an empty box, so nothing jumps on return).
- */
-export function SpaceList3DLayout({
-  show, persistKey, options, sets, highlight, preview, onPick, children,
-}: {
-  show: boolean;
-  persistKey: string;
-  options: Cell3DOptions;
-  sets?: Cell3DSet[];
-  highlight?: Cell3DTarget | null;
-  preview?: Cell3DPreview | null;
-  onPick?: (t: Cell3DTarget | null) => void;
-  /** The page's list (its own ScrollView / FlatList, flex: 1). */
-  children: ReactNode;
-}) {
-  const isWide = useIsWide();
-  const focused = useScreenFocused();
-  if (!show) return <>{children}</>;
-  const viewer = focused ? (
-    <Cell3DView
-      style={isWide ? s.fill : s.strip}
-      persistKey={persistKey}
-      options={{ trail: false, ...options }}
-      sets={sets}
-      highlight={highlight}
-      focusHighlight
-      preview={preview}
-      onPick={onPick}
-    />
-  ) : <View style={isWide ? s.fill : s.strip} />;
-  if (!isWide) return <>{viewer}<View style={s.fill}>{children}</View></>;
-  return (
-    <View style={s.wideRow}>
-      <View style={s.viewerPane}>{viewer}</View>
-      <View style={s.fill}>{children}</View>
-    </View>
-  );
-}
-
-/**
  * A Space editor / teach page: its form plus the live 3D preview. Wide (split + desktop): the form
  * scrolls in a column on the left while the 3D view stays fixed on screen, filling the right column's
  * height — it never scrolls away with the form. Narrow (phones): one scrolling page, viewer under the
@@ -275,14 +214,11 @@ export function SpaceEditLayout({ form, viewer }: {
 
 const s = StyleSheet.create({
   fill: { flex: 1 },
-  strip: { height: SPACE_LIST_3D_HEIGHT },
-  wideRow: { flex: 1, flexDirection: "row" },
   editRow: { flex: 1, flexDirection: "row" },
   editFormDesktop: { width: 460 },
   editFormSplit: { width: "45%", minWidth: 340, maxWidth: 460 },
   editFormContent: { paddingHorizontal: spacing.lg, paddingRight: spacing.sm },
   editViewer: { flex: 1, minWidth: 0, padding: spacing.lg, paddingLeft: spacing.sm },
-  viewerPane: { flex: 1, borderRightWidth: StyleSheet.hairlineWidth, borderRightColor: colors.border },
   card: { overflow: "hidden" },
   cardFill: { flex: 1 },
   header: {

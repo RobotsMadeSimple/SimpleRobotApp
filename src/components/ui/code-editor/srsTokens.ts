@@ -67,7 +67,7 @@ export type SrsKeywords = { steps: Set<string>; flow: Set<string>; decl: Set<str
 
 /** Lower-case. Step keywords when no catalog is loaded yet (the StepType names). */
 export const DEFAULT_STEP_KEYWORDS = [
-  "MoveL", "MoveJ", "JumpL", "JumpJ", "MoveC", "MoveJoints", "MoveAbsJ", "ThreadMove", "RunHoming", "SetJointPosition", "CncProgram",
+  "MoveL", "MoveJ", "JumpL", "JumpJ", "MoveC", "MoveJoints", "MoveAbsJ", "ThreadMove", "RunHoming", "SetJointPosition", "CncProgram", "GcodeProgram",
   "SavePosition", "SetSpeedL", "SetSpeedJ", "SetBlendRadius", "SetSpeedFactor", "SetTool", "SetLocal",
   "ClearLocal", "Wait", "SetOutput", "Tare", "ReadLoadCell", "StartRecording", "StopRecording", "ExportData",
   "AuxMove", "AuxContinuous", "AuxStop", "AuxEnable", "GripperAction", "ConveyorAction", "RotaryIndex",
@@ -80,12 +80,12 @@ export const DEFAULT_STEP_KEYWORDS = [
 export const FLOW_WORDS = [
   "if", "elif", "else", "end", "repeat", "forever", "as", "while", "for", "in", "switch", "case", "default",
   "try", "catch", "break", "continue", "return", "exit", "raise", "label", "goto", "call", "out", "pause",
-  "status", "stopwatch", "prompt", "plugin", "unknown", "send", "receive", "grid", "stack", "here", "point",
+  "status", "stopwatch", "prompt", "plugin", "unknown", "send", "receive", "grid", "stack", "here", "lasttarget", "herejoints", "point",
 ];
 
 export const DECL_WORDS = [
   "var", "computed", "param", "global", "persistent", "input", "monitor", "inout",
-  "number", "bool", "string", "image", "list", "record",
+  "number", "bool", "string", "point", "image", "list", "record",
 ];
 
 const BOOL_WORDS = new Set(["on", "off", "true", "false"]);
@@ -209,7 +209,7 @@ export function srsNextToken(line: string, pos: number, st: SrsState, kw: SrsKey
     if (/^\s*=(?!=)/.test(after) && st.stmt !== "$" && st.stmt !== "decl") return tok(i, "argName", st);
     if (BOOL_WORDS.has(lw)) return tok(i, "bool", st);
     if (OP_WORDS.has(lw)) return tok(i, "operator", st);
-    if (kw.flow.has(lw) && (lw === "grid" || lw === "stack" || lw === "here" || lw === "in" || lw === "as"
+    if (kw.flow.has(lw) && (lw === "grid" || lw === "stack" || lw === "here" || lw === "lasttarget" || lw === "herejoints" || lw === "in" || lw === "as"
       || lw === "out" || lw === "forever" || lw === "send" || lw === "receive" || lw === "point"
       || (lw === "if" && st.stmt === "else"))) return tok(i, "flow", st);
     // Value words of the step forms: SetOutput … toggle, mapping rows `= list $v` / `= image $v`,
@@ -225,7 +225,7 @@ export function srsNextToken(line: string, pos: number, st: SrsState, kw: SrsKey
   if ("([{".includes(c)) { if (st.str === 0) st.depth++; return tok(pos + 1, "punct", st); }
   if (")]}".includes(c)) { if (st.str === 0) st.depth = Math.max(0, st.depth - 1); return tok(pos + 1, "punct", st); }
   if (",.:".includes(c)) return tok(pos + 1, "punct", st);
-  if ("=<>+-*/%!?^".includes(c)) return tok(pos + 1, "operator", st);
+  if ("=<>+-*/%!?^×÷−".includes(c)) return tok(pos + 1, "operator", st);
   return tok(pos + 1, "error", st);
 }
 

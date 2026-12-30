@@ -62,7 +62,11 @@ export async function forgetSrsDownloadFolder(): Promise<void> {
  * Returns where it went (Android), or null when it was handled elsewhere or cancelled.
  */
 export async function downloadSrsFile(programName: string, content: string): Promise<{ fileName: string; folder: string } | null> {
-  const filename = `${safeName(programName)}.srs`;
+  return downloadTextFile(`${safeName(programName)}.srs`, content);
+}
+
+/** {@link downloadSrsFile} for any text file, under the name given. */
+export async function downloadTextFile(filename: string, content: string): Promise<{ fileName: string; folder: string } | null> {
   if (Platform.OS === "android") {
     const SAF = FileSystem.StorageAccessFramework;
     const write = async (dir: string) => {
@@ -81,13 +85,16 @@ export async function downloadSrsFile(programName: string, content: string): Pro
     await write(perm.directoryUri);
     return { fileName: filename, folder: folderLabel(perm.directoryUri) };
   }
-  await shareSrsFile(programName, content);
+  await shareTextFile(filename, content);
   return null;
 }
 
 /** Save/share a .srs file (browser download on web, share sheet on native). */
 export async function shareSrsFile(programName: string, content: string): Promise<void> {
-  const filename = `${safeName(programName)}.srs`;
+  return shareTextFile(`${safeName(programName)}.srs`, content);
+}
+
+async function shareTextFile(filename: string, content: string): Promise<void> {
   if (Platform.OS === "web") {
     const blob = new Blob([content], { type: "text/plain;charset=utf-8" });
     const url = URL.createObjectURL(blob);

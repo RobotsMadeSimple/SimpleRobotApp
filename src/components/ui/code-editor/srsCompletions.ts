@@ -5,17 +5,20 @@
 // points/tools/routines/… and the expression symbols) to the editor, and the editor answers
 // completions locally on every keystroke without a round trip.
 //
-//   line start       → step keywords and flow forms, as snippets with placeholders
+//   line start       → step keywords and flow forms. They insert only real text (the keyword, a block's
+//                      `end`), never placeholder words: the caret lands where a value goes and what
+//                      fits there is suggested next
 //   after `$`        → variables, properties and IO (the expression completer, completions.ts)
 //   bare word in an expression → functions
 //   MoveL / via=     → point names (+ here, grid, stack)
 //   call / goto / SetTool / SetLocal / RunVision / StartBackground / device= / camera= → those names
 //                    (a name with spaces completes as its underscore form, `Pick_1`, the real
 //                    name in the detail — or quoted when that form is ambiguous or a keyword)
-//   after `,`        → the step's remaining named args, unit in the detail
+//   after `,`        → the step's remaining named args, unit in the detail; the axes left first
+//                      when the position is written out (`MoveL x=100, `, `offset=(x=1, `)
 //   after `arg=`     → the arg's enum options, or on/off
 
-import type { ExpressionSymbols, ProgramVariable, StepCatalog } from "@/src/models/robotModels";
+import { type ExpressionSymbols, isPointVariable, type ProgramVariable, type StepCatalog, variableList } from "@/src/models/robotModels";
 import { completionsAt } from "@/src/components/ui/builder/expressions/completions";
 import { stripComment } from "./srsTokens";
 
@@ -27,6 +30,8 @@ export type SrsArgSpec = {
   options?: string[];
   help?: string;
   required: boolean;
+  /** Variables it takes (varWrite / listVar). */
+  varKinds?: string[];
 };
 
 export type SrsStepSpec = {
@@ -38,13 +43,15 @@ export type SrsStepSpec = {
   syntax: string;
   body: string | null;
   /** Positional slots in order (kind per slot) — the first decides the name completer. */
-  positional: { label: string; kind: string }[];
+  positional: { label: string; kind: string; varKinds?: string[] }[];
   args: SrsArgSpec[];
 };
 
 export type SrsNames = {
   points: string[]; tools: string[]; locals: string[]; routines: string[]; grids: string[]; stacks: string[];
-  background: string[]; vision: string[]; devices: string[]; cameras: string[]; errorCodes: string[];
+  background: string[]; vision: string[]; devices: string[]; cameras: string[]; conveyors: string[]; errorCodes: string[];
+  /** Pins and axes as programs write them: `$io.Arduino_Nano.Load_Cell`, `$aux.Feeder.Lift`. */
+  loadCells: string[]; axes: string[]; outputs: string[];
 };
 
 export type SrsCompletionData = {
@@ -61,67 +68,116 @@ export type SrsCompletion = {
   kind: SrsCompletionKind;
   /** Plain text that replaces the typed prefix. */
   insert: string;
-  /** CodeMirror snippet template (`${name}` placeholders), used instead of `insert` when present. */
+  /** CodeMirror snippet template (`${}` = where the caret stops), used instead of `insert` when present. */
   snippet?: string;
+  /** A value goes right after it: suggest what fits as soon as it is in. */
+  then?: boolean;
   detail?: string;
   info?: string;
 };
 
 export const EMPTY_NAMES: SrsNames = {
   points: [], tools: [], locals: [], routines: [], grids: [], stacks: [],
-  background: [], vision: [], devices: [], cameras: [], errorCodes: [],
+  background: [], vision: [], devices: [], cameras: [], conveyors: [], errorCodes: [], loadCells: [], axes: [], outputs: [],
 };
 
-/** Flow and declaration forms, as snippets (`\t` = one indent level). */
-const FLOW_SNIPPETS: { label: string; snippet: string; detail: string; kind: SrsCompletionKind }[] = [
-  { label: "if", snippet: "if ${condition}\n\t${}\nend", detail: "if … end", kind: "flow" },
-  { label: "if … else", snippet: "if ${condition}\n\t${}\nelse\n\t\nend", detail: "if … else … end", kind: "flow" },
-  { label: "elif", snippet: "elif ${condition}", detail: "another branch", kind: "flow" },
+/** Flow and declaration forms (`\t` = one indent level). `syntax` is what the help line shows. */
+const FLOW_SNIPPETS: { label: string; snippet: string; detail: string; kind: SrsCompletionKind; syntax?: string }[] = [
+  { label: "if", snippet: "if ${}\n\t${}\nend", detail: "if … end", kind: "flow", syntax: "if <condition> … end" },
+  { label: "if … else", snippet: "if ${}\n\t${}\nelse\n\t${}\nend", detail: "if … else … end", kind: "flow" },
+  { label: "elif", snippet: "elif ${}", detail: "another branch", kind: "flow", syntax: "elif <condition>" },
   { label: "else", snippet: "else", detail: "the other branch", kind: "flow" },
   { label: "end", snippet: "end", detail: "close a block", kind: "flow" },
-  { label: "repeat", snippet: "repeat ${count} as $${i}\n\t${}\nend", detail: "count loop", kind: "flow" },
+  { label: "repeat", snippet: "repeat ${}\n\t${}\nend", detail: "count loop", kind: "flow", syntax: "repeat <count> [as $i] … end" },
   { label: "repeat forever", snippet: "repeat forever\n\t${}\nend", detail: "endless loop", kind: "flow" },
-  { label: "while", snippet: "while ${condition}\n\t${}\nend", detail: "loop while true", kind: "flow" },
-  { label: "for", snippet: "for $${v}, $${i} in $${list}\n\t${}\nend", detail: "for each list item", kind: "flow" },
-  { label: "switch", snippet: "switch ${expr}\ncase ${value}\n\t${}\ndefault\n\t\nend", detail: "switch … case … end", kind: "flow" },
-  { label: "case", snippet: "case ${value}", detail: "switch branch", kind: "flow" },
+  { label: "while", snippet: "while ${}\n\t${}\nend", detail: "loop while true", kind: "flow", syntax: "while <condition> … end" },
+  { label: "for", snippet: "for $${} in $${}\n\t${}\nend", detail: "for each list item", kind: "flow", syntax: "for $item[, $i] in $list … end" },
+  { label: "switch", snippet: "switch ${}\ncase ${}\n\t${}\nend", detail: "switch … case … end", kind: "flow", syntax: "switch <expr> case <value> … [default …] end" },
+  { label: "case", snippet: "case ${}", detail: "switch branch", kind: "flow", syntax: "case <value>[, <value>]" },
   { label: "default", snippet: "default", detail: "switch fallback", kind: "flow" },
-  { label: "try", snippet: "try\n\t${}\ncatch $${msg}\n\t\nend", detail: "try … catch … end", kind: "flow" },
-  { label: "catch", snippet: "catch $${msg}", detail: "error handler", kind: "flow" },
+  { label: "try", snippet: "try\n\t${}\ncatch\n\t${}\nend", detail: "try … catch … end", kind: "flow", syntax: "try … catch [$message] … end" },
+  { label: "catch", snippet: "catch", detail: "error handler", kind: "flow", syntax: "catch [$message]" },
   { label: "break", snippet: "break", detail: "leave the loop", kind: "flow" },
   { label: "continue", snippet: "continue", detail: "next iteration", kind: "flow" },
   { label: "return", snippet: "return", detail: "leave the routine", kind: "flow" },
-  { label: "exit", snippet: "exit \"${message}\"", detail: "end the program", kind: "flow" },
-  { label: "raise", snippet: "raise \"${message}\", code=${code}", detail: "raise an error", kind: "flow" },
-  { label: "label", snippet: "label ${name}", detail: "jump target", kind: "flow" },
-  { label: "goto", snippet: "goto ${label}", detail: "jump to a label", kind: "flow" },
-  { label: "call", snippet: "call ${routine}", detail: "run a routine", kind: "flow" },
+  { label: "exit", snippet: "exit", detail: "end the program", kind: "flow", syntax: "exit [\"<message>\"]" },
+  { label: "raise", snippet: "raise \"${}\"", detail: "raise an error", kind: "flow", syntax: "raise \"<message>\"[, code=<name>]" },
+  { label: "label", snippet: "label ${}", detail: "jump target", kind: "flow", syntax: "label <name>" },
+  { label: "goto", snippet: "goto ${}", detail: "jump to a label", kind: "flow", syntax: "goto <label>" },
+  { label: "call", snippet: "call ${}", detail: "run a routine", kind: "flow", syntax: "call <routine>" },
   { label: "pause", snippet: "pause", detail: "pause the program", kind: "flow" },
-  { label: "status", snippet: "status \"${message}\"", detail: "show a status line", kind: "flow" },
-  { label: "prompt", snippet: "prompt \"${message}\", buttons=(\"OK\"), result=$${choice}", detail: "ask the operator", kind: "flow" },
-  { label: "stopwatch", snippet: "stopwatch ${start} $${timer}", detail: "start | stop | reset", kind: "flow" },
-  { label: "plugin", snippet: "plugin ${id.step}\nend", detail: "run a plugin step", kind: "flow" },
-  { label: "var", snippet: "var ${name} = ${value}", detail: "declare a variable", kind: "decl" },
-  { label: "computed", snippet: "computed ${name} = ${expr}", detail: "a named formula", kind: "decl" },
-  { label: "param", snippet: "param in ${name} = ${value}", detail: "routine parameter", kind: "decl" },
+  { label: "status", snippet: "status \"${}\"", detail: "show a status line", kind: "flow", syntax: "status [info|warning|error] \"<message>\"" },
+  { label: "prompt", snippet: "prompt \"${}\"", detail: "ask the operator", kind: "flow", syntax: "prompt \"<message>\"[, buttons=[…]][, result=$v]" },
+  { label: "stopwatch", snippet: "stopwatch ${}", detail: "start | stop | reset", kind: "flow", syntax: "stopwatch start|stop|reset $<name>" },
+  { label: "plugin", snippet: "plugin ${}\nend", detail: "run a plugin step", kind: "flow", syntax: "plugin <id>.<step> … end" },
+  { label: "var", snippet: "var $${}", detail: "declare a variable", kind: "decl", syntax: "var $<name> = <value> | var $<name>: point|list[number]|…" },
+  { label: "computed", snippet: "computed $${} = ${}", detail: "a named formula", kind: "decl", syntax: "computed $<name> = <expression>" },
+  { label: "param", snippet: "param in $${}", detail: "routine parameter", kind: "decl", syntax: "param in|out|inout $<name> = <value>" },
+];
+
+/** What a variable can hold. */
+const VAR_TYPES: [string, string][] = [
+  ["number", "a number"], ["bool", "on or off"], ["string", "text"], ["point", "a position"],
+  ["list[number]", "a list of numbers"], ["list[point]", "a list of positions"], ["list[bool]", "a list of on / off"], ["list[record]", "a list of objects"],
+  ["image", "a picture"], ["stopwatch", "a timer"],
 ];
 
 const DECL_WORDS = ["global", "persistent", "input", "monitor"];
 
-/** Snippet template for a catalog step: keyword + positional placeholders + required args. */
+/** What a catalog step inserts: its keyword, the caret at its first value, and the args it cannot do without. */
 export function stepSnippet(s: SrsStepSpec): string {
-  const parts: string[] = [];
-  s.positional.forEach(p => parts.push("${" + placeholder(p.label) + "}"));
-  let text = s.keyword + (parts.length ? " " + parts.join(" ") : "");
-  const req = s.args.filter(a => a.required);
-  req.forEach((a, i) => { text += (i === 0 && parts.length === 0 ? " " : ", ") + a.arg + "=${" + placeholder(a.label) + "}"; });
-  if (s.body === "mapping") text += "\n\t${}\nend";
-  return text;
+  const first = s.positional[0]?.kind;
+  const required = s.args.filter(a => a.required).map(a => `${a.arg}=\${}`);
+  let value = "";
+  // File names and messages are written in quotes, variables with their $.
+  if (first === "text" || first === "template") value = "\"${}\"";
+  else if (first === "varWrite" || first === "listVar") value = "$${}";
+  else if (first || (s.args.length && !required.length)) value = "${}";
+  const rest = [...(value ? [value] : []), ...required].join(", ");
+  return s.keyword + (rest ? " " + rest : "") + (s.body === "mapping" ? "\n\t${}\nend" : "");
 }
 
-/** One word, so an untouched placeholder still reads as a single value (`Vision_program`). */
-function placeholder(label: string) {
-  return label.replace(/[{}$\\]/g, "").trim().replace(/\s+/g, "_") || "value";
+/** What the step picker inserts for a step type: the same as choosing its keyword from the suggestions. */
+export function stepTemplate(type: string, data: SrsCompletionData): string | null {
+  if (type === "SetVariable" || type === "ListOp") return "$${}";
+  if (type === "Note") return "# ${}";
+  const spec = data.steps.find(s => s.type === type);
+  if (!spec) return null;
+  return FLOW_SNIPPETS.find(f => f.label === spec.keyword)?.snippet ?? stepSnippet(spec);
+}
+
+/** The caret stops on the first line of the template, with a value to choose. */
+export const asksForValue = (template: string) => /\$\{\}/.test(template.split("\n")[0]);
+
+/** The words a step's first value is one of, from its syntax: `GripperAction open|close|to <mm>` → open, close, to. */
+function firstWords(s: SrsStepSpec): string[] {
+  const m = /^\S+\s+<?([\w+-]+(?:\|[\w+-]+)+)/.exec(s.syntax);
+  return m ? m[1].split("|") : [];
+}
+
+/** The load cells or axes a step acts on, written in place of `device=` and `pin=` / `axis=`. */
+function partNames(step: SrsStepSpec | undefined, names: SrsNames): string[] {
+  if (!step || step.type === "StartRecording" || step.type === "StopRecording" || !step.args.some(a => a.arg === "device")) return [];
+  return step.args.some(a => a.arg === "pin") ? names.loadCells : step.args.some(a => a.arg === "axis") ? names.axes : [];
+}
+const partItems = (list: string[], lead = ""): SrsCompletion[] =>
+  list.map(p => ({ label: p, kind: "io" as const, insert: lead + p, detail: p.startsWith("$aux.") ? "axis" : p.startsWith("$io.") ? "device pin" : "output" }));
+
+/** The program's variables a slot can be given, by the catalog's varKinds. */
+function variableItems(data: SrsCompletionData | null, kinds: string[] | undefined): SrsCompletion[] {
+  const fits = (v: ProgramVariable) => !kinds?.length || kinds.some(k => {
+    const list = variableList(v), point = isPointVariable(v);
+    if (k === "point") return point;
+    if (k.startsWith("list")) return !!list && !point && (k === "list" || k === `list:${list.elementType}`);
+    if (list) return false;
+    if (k === "boolean") return !!v.isBoolean;
+    if (k === "string") return !!v.isString;
+    if (k === "image") return !!v.isImage;
+    if (k === "stopwatch") return !!v.isStopwatch;
+    return !v.isBoolean && !v.isString && !v.isImage && !v.isStopwatch;
+  });
+  return (data?.localVariables ?? []).filter(v => !v.isComputed && fits(v))
+    .map(v => ({ label: `$${v.name}`, kind: "variable" as const, insert: `$${v.name}`, detail: v.description || undefined }));
 }
 
 /** One snapshot of what the editor can complete, from the catalog + robot names + symbols. */
@@ -138,9 +194,11 @@ export function buildSrsCompletionData(
       const positional = visible
         .filter(f => f.position !== null && f.position !== undefined && !f.arg)
         .sort((a, b) => (a.position ?? 0) - (b.position ?? 0))
-        .map(f => ({ label: f.label, kind: String(f.kind) }));
+        .map(f => ({ label: f.label, kind: String(f.kind), varKinds: f.varKinds ?? undefined }));
       const args = visible.filter(f => !!f.arg).map<SrsArgSpec>(f => ({
-        arg: f.arg, label: f.label, kind: String(f.kind), unit: f.unit, help: f.help, required: f.required,
+        arg: f.arg, label: f.label, kind: String(f.kind), unit: f.unit, help: f.help, varKinds: f.varKinds ?? undefined,
+        // One that only applies to some of the step's forms is not needed in every one.
+        required: f.required && !f.showIf,
         options: f.options?.map(o => (typeof o === "string" ? o : String((o as any).value))),
       }));
       return {
@@ -163,11 +221,17 @@ export function findStepByKeyword(data: SrsCompletionData | null, word: string):
   return data.steps.find(s => s.keyword.toLowerCase() === w || s.aliases.some(a => a.toLowerCase() === w));
 }
 
+/** Where the robot is, in place of a value. */
+const HERE_WORDS: SrsCompletion[] = [
+  { label: "here", kind: "flow", insert: "here", detail: "the robot's position" },
+  { label: "lastTarget", kind: "flow", insert: "lastTarget", detail: "the last commanded position" },
+  { label: "hereJoints", kind: "flow", insert: "hereJoints", detail: "the joint values" },
+];
 const IDENT = /^[A-Za-z_][A-Za-z0-9_]*$/;
 
 /** Value words the controller never prints bare as a name (SrsText.Reserved). */
 const RESERVED = new Set([
-  "on", "off", "true", "false", "here", "grid", "stack", "point", "and", "or", "not", "forever",
+  "on", "off", "true", "false", "here", "lastTarget", "hereJoints", "grid", "stack", "point", "and", "or", "not", "forever",
   "as", "in", "out", "to", "toggle", "list", "image", "send", "receive", "end", "_",
 ]);
 
@@ -256,10 +320,70 @@ export function srsNameItems(list: string[], detail: string, keywords: Set<strin
 
 const NAME_KIND_LIST: Record<string, keyof SrsNames> = {
   target: "points", pointRef: "points", toolRef: "tools", localRef: "locals", routineRef: "routines",
-  visionRef: "vision", programRef: "background", deviceRef: "devices", cameraRef: "cameras",
+  visionRef: "vision", programRef: "background", deviceRef: "devices", cameraRef: "cameras", conveyorRef: "conveyors",
 };
 
 const MAX = 40;
+
+/** The axes of a position, most used first. */
+const AXES: { axis: string; detail: string; info?: string }[] = [
+  { axis: "x", detail: "X (mm)" },
+  { axis: "y", detail: "Y (mm)" },
+  { axis: "z", detail: "Z (mm)" },
+  { axis: "rz", detail: "RZ (°)", info: "Rotation about Z." },
+  { axis: "rx", detail: "RX (°)", info: "Tilt about X. A 4-axis robot ignores it." },
+  { axis: "ry", detail: "RY (°)", info: "Tilt about Y. A 4-axis robot ignores it." },
+];
+
+/** The axes not in `written` yet, as `x=`. */
+function axisItems(written: string, lead = ""): SrsCompletion[] {
+  const used = argNames(written);
+  return AXES.filter(a => !used.has(a.axis)).map(a => ({ label: a.axis, kind: "arg", insert: `${lead}${a.axis}=`, detail: a.detail, info: a.info }));
+}
+
+/** The axes as the start of a position in parentheses: `(x=|)`. */
+const axisGroupItems = (): SrsCompletion[] => axisItems("").map(i => ({ ...i, insert: `(${i.label}=)`, snippet: `(${i.label}=\${})` }));
+
+/** Names given a value in `text`, outside any parentheses. */
+function argNames(text: string): Set<string> {
+  let flat = text.replace(/"(?:[^"\\]|\\.)*"/g, "_");
+  for (let prev = ""; prev !== flat;) { prev = flat; flat = flat.replace(/\([^()]*\)/g, "_"); }
+  return new Set([...flat.matchAll(/([A-Za-z_]\w*)\s*=(?!=)/g)].flatMap(m => [m[1], m[1].toLowerCase()]));
+}
+
+/** Where the innermost parenthesis still open at the end of `text` is, or -1. */
+function openParen(text: string): number {
+  const open: number[] = [];
+  let inStr = false;
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if (inStr) { if (c === "\\") i++; else if (c === "\"") inStr = false; }
+    else if (c === "\"") inStr = true;
+    else if (c === "(") open.push(i);
+    else if (c === ")") open.pop();
+  }
+  return open.length ? open[open.length - 1] : -1;
+}
+
+/** Does the parenthesis opened after `before`, holding `inside`, hold the axes of a position? */
+function isPosition(before: string, inside: string, step: SrsStepSpec | undefined, data: SrsCompletionData | null): boolean {
+  if (/^\s*(?:r?[xyz])\s*=(?!=)/i.test(inside)) return true;
+  const arg = /([A-Za-z_]\w*)\s*=\s*$/.exec(before)?.[1];
+  const kind = arg && step?.args.find(a => a.arg === arg)?.kind;
+  if (kind === "axes6" || kind === "target") return true;
+  if (step?.positional[0]?.kind === "target" && /^\s*\w+\s+$/.test(before)) return true;
+  if (/:\s*point\s*=\s*$/i.test(before) || /:\s*list(?:\s+|\s*\[\s*)point\s*\]?\s*=\s*[[(](?:.*,)?\s*$/i.test(before)) return true;
+  const set = /^\s*\$(\w+)\s*=\s*$/.exec(before)?.[1];
+  return !!set && !!data?.localVariables.some(v => v.name === set && isPointVariable(v));
+}
+
+/** A step's settings, as `name=`. */
+function argItems(args: SrsArgSpec[], lead = ""): SrsCompletion[] {
+  return args.map(a => ({
+    label: a.arg, kind: "arg", insert: `${lead}${a.arg}=`, then: true,
+    detail: a.unit ? `${a.label} (${a.unit})` : a.label, info: a.help,
+  }));
+}
 
 /** Is `col` inside a string or a comment on this line? (templates count as code) */
 function inStringOrComment(line: string, col: number): "string" | "comment" | "template" | null {
@@ -324,6 +448,31 @@ export function srsCompletionsAt(
   while (to < line.length && /[\w]/.test(line[to])) to++;
 
   // ── $variables, properties, IO; functions inside expressions ──
+  const sigil = ctx !== "template" && /\$\w*$/.exec(before);
+  if (sigil) {
+    // The variable a statement writes to: only the ones it can take.
+    const at = before.slice(0, sigil.index);
+    if (!at.trim()) {
+      const own = variableItems(data, undefined).filter(i => i.label.toLowerCase().startsWith(sigil[0].toLowerCase()) && i.label !== sigil[0]);
+      if (own.length) return { from: sigil.index, to, items: own };
+    }
+    const spec = findStepByKeyword(data, /^\s*([A-Za-z_]\w*)/.exec(at)?.[1] ?? "");
+    const arg = /([A-Za-z_]\w*)\s*=\s*$/.exec(at)?.[1];
+    const slot = !spec ? undefined : arg ? spec.args.find(a => a.arg === arg)
+      : /^\s*\w+\s+$/.test(at) ? spec.positional[0] : /^\s*\w+\s+\w+\s+$/.test(at) ? spec.positional[1] : undefined;
+    // The pin or axis the step acts on.
+    const parts = spec?.type === "SetOutput" && /^\s*\w+\s+$/.test(at) ? data?.names.outputs ?? []
+      : /,\s*$/.test(at) || (/^\s*\w+\s+$/.test(at) && !spec?.positional.length) ? partNames(spec, data?.names ?? EMPTY_NAMES) : [];
+    if (parts.length) {
+      const typed = sigil[0].slice(1).toLowerCase();
+      const items = partItems(parts).filter(i => i.label.toLowerCase().includes(typed));
+      if (items.length) return { from: sigil.index, to, items };
+    }
+    if (slot && (slot.kind === "varWrite" || slot.kind === "listVar")) {
+      const items = variableItems(data, slot.varKinds).filter(i => i.label.toLowerCase().startsWith(sigil[0].toLowerCase()) && i.label !== sigil[0]);
+      if (items.length) return { from: sigil.index, to, items };
+    }
+  }
   if (/\$[\w.]*$/.test(before) || ctx === "template") {
     const r = completionsAt(before, before.length, data?.symbols ?? null, data?.localVariables ?? []);
     if (r) {
@@ -338,20 +487,36 @@ export function srsCompletionsAt(
   const head = before.slice(0, from);
   const trimmedHead = head.trim();
 
+  // ── $p = …, $pts.append(…): the robot's position ──
+  if (/^\s*\$\w+(?:\[[^\]]*\])?\s*=\s*$/.test(head) || /^\s*\$\w+\.(?:append\(|insert\([^,]*,)\s*$/i.test(head)) {
+    const here = filterPrefix(HERE_WORDS, prefix);
+    if (here.length && prefix) return { from, to, items: here };
+  }
+
   // ── Statement position: keywords and flow forms ──
   if (trimmedHead === "") {
     if (!prefix && !opts.explicit) return null;
     const items: SrsCompletion[] = [];
+    // Changing the word of a line that is already written: just the word, and a space if there is none.
+    const after = line.slice(to);
+    const form = (keyword: string, template: string): Pick<SrsCompletion, "insert" | "snippet" | "then"> =>
+      stripComment(after).trim() ? { insert: keyword + (/^\s/.test(after) ? "" : " ") } : { insert: keyword, snippet: template, then: asksForValue(template) };
     // Flow forms (if, repeat, call …) are lower-case catalog keywords with their own snippets below.
     for (const s of data?.steps ?? []) {
       if (!/^[A-Z]/.test(s.keyword)) continue;
-      items.push({ label: s.keyword, kind: "keyword", insert: s.keyword, snippet: stepSnippet(s), detail: s.label, info: s.syntax + (s.description ? "\n" + s.description : "") });
+      items.push({ label: s.keyword, kind: "keyword", ...form(s.keyword, stepSnippet(s)), detail: s.label, info: s.syntax + (s.description ? "\n" + s.description : "") });
     }
-    for (const f of FLOW_SNIPPETS) items.push({ label: f.label, kind: f.kind, insert: f.label, snippet: f.snippet, detail: f.detail });
+    for (const f of FLOW_SNIPPETS) items.push({ label: f.label, kind: f.kind, ...form(f.label.split(" …")[0], f.snippet), detail: f.detail });
     for (const d of DECL_WORDS) items.push({ label: d, kind: "decl", insert: d + " ", detail: "modifier" });
     for (const a of ["@name", "@off", "@with"]) items.push({ label: a, kind: "decl", insert: a === "@name" ? "@name \"\"" : a, detail: "attribute" });
     return { from, to, items: filterPrefix(items, prefix) };
   }
+
+  // ── var $name: the type ──
+  if (/^\s*(?:(?:global|persistent|input|monitor)\s+)*(?:var|param\s+(?:in|out|inout))\s+(?:\$?\w+|"[^"]*")\s*:\s*$/i.test(head))
+    return { from, to, items: filterPrefix(VAR_TYPES.map(([label, detail]) => ({ label, kind: "decl" as const, insert: head.endsWith(":") ? " " + label : label, detail })), prefix) };
+  if (/:\s*list\s*\[\s*$/i.test(head))
+    return { from, to, items: filterPrefix(["number", "bool", "point", "record"].map(w => ({ label: w, kind: "decl" as const, insert: line[to] === "]" ? w : w + "]" })), prefix) };
 
   const code = stripComment(before);
   const stmt = /^\s*([A-Za-z_]\w*)/.exec(code)?.[1] ?? "";
@@ -359,6 +524,22 @@ export function srsCompletionsAt(
   const step = findStepByKeyword(data, stmt);
   const names = data?.names ?? EMPTY_NAMES;
   const kw = keywordsOf(data);
+  /** What a step can still be given: the pin or axis it acts on, then its settings. */
+  const settings = (s: SrsStepSpec, written: string, space: string): SrsCompletion[] => {
+    const used = argNames(written), parts = partNames(s, names);
+    const named = /\$(?:io|aux)\.\w+\.\w+\s*(?:,|$)/i.test(written) || used.has("device");
+    const byPart = parts.length > 0 && !used.has("device");
+    return [...(byPart && !named ? partItems(parts, space) : []),
+      ...argItems(s.args.filter(a => !used.has(a.arg) && !(byPart && (a.arg === "device" || a.arg === "pin" || a.arg === "axis"))), space)];
+  };
+
+  // ── Inside (x=…, y=…): the axes left ──
+  const paren = openParen(head);
+  const lead = head.endsWith(",") ? " " : "";
+  if (paren >= 0 && /[(,]\s*$/.test(head)) {
+    const inside = head.slice(paren + 1);
+    if (isPosition(head.slice(0, paren), inside, step, data)) return { from, to, items: filterPrefix(axisItems(inside, lead), prefix) };
+  }
 
   // ── After `arg=` : the arg's values ──
   const argEq = /(?:^|[\s,(])([A-Za-z_]\w*)\s*=\s*$/.exec(head);
@@ -369,49 +550,98 @@ export function srsCompletionsAt(
       return { from, to, items: filterPrefix(srsNameItems(list, argName, kw), prefix) };
     }
     const a = step?.args.find(x => x.arg === argName);
+    if (a?.kind === "axes6") return { from, to, items: filterPrefix(axisGroupItems(), prefix) };
     if (a?.options?.length) {
       return { from, to, items: filterPrefix(a.options.map(o => ({ label: o, kind: "value" as const, insert: o, detail: a.label })), prefix) };
     }
     if (a?.kind === "bool") {
       return { from, to, items: filterPrefix(["on", "off"].map(o => ({ label: o, kind: "value" as const, insert: o, detail: a.label })), prefix) };
     }
+    if (a?.kind === "varWrite" || a?.kind === "listVar") return { from, to, items: filterPrefix(variableItems(data, a.varKinds), prefix) };
     if (a && NAME_KIND_LIST[a.kind]) return { from, to, items: filterPrefix(srsNameItems(names[NAME_KIND_LIST[a.kind]], a.label, kw), prefix) };
     return null;
   }
 
-  // ── grid / stack names ──
-  if (/\bgrid\s+$/i.test(head)) return { from, to, items: filterPrefix(srsNameItems(names.grids, "grid", kw), prefix) };
-  if (/\bstack\s+$/i.test(head)) return { from, to, items: filterPrefix(srsNameItems(names.stacks, "stack", kw), prefix) };
+  // ── grid / stack names, on to the cell: `Tray[|]` ──
+  const cells = (word: "grid" | "stack", first = "") => srsNameItems(word === "grid" ? names.grids : names.stacks, word, kw).map(i =>
+    step?.positional[0]?.kind !== "target" || line[to] === "[" ? { ...i, label: first + i.label, insert: first + i.insert }
+      : { ...i, label: first + i.label, insert: `${first}${i.insert}[]`, snippet: `${first}${i.insert}[\${}]` });
+  if (/\bgrid\s+$/i.test(head)) return { from, to, items: filterPrefix(cells("grid"), prefix) };
+  if (/\bstack\s+$/i.test(head)) return { from, to, items: filterPrefix(cells("stack"), prefix) };
 
   // ── Flow words with a name ──
   const firstArg = new RegExp(`^\\s*${stmt}\\s+$`, "i").test(head);
   if (firstArg) {
     if (lstmt === "call") return { from, to, items: filterPrefix(srsNameItems(names.routines, "routine", kw), prefix) };
     if (lstmt === "goto") return { from, to, items: filterPrefix(srsNameItems(labelsIn(fullText), "label", kw), prefix) };
-    if (lstmt === "stopwatch") return { from, to, items: filterPrefix(["start", "stop", "reset"].map(w => ({ label: w, kind: "value" as const, insert: w + " " })), prefix) };
+    if (lstmt === "stopwatch") return { from, to, items: filterPrefix(["start", "stop", "reset"].map(w => ({ label: w, kind: "value" as const, insert: w + " ", then: true })), prefix) };
     if (lstmt === "status") return { from, to, items: filterPrefix(["info", "warning", "error"].map(w => ({ label: w, kind: "value" as const, insert: w + " " })), prefix) };
     if (step) {
       const p0 = step.positional[0];
       if (p0?.kind === "target") {
+        // A Jump's z= is its lift height, so there the position goes in parentheses.
+        const axes = step.args.some(a => a.arg === "z") ? axisGroupItems() : axisItems("");
         const items: SrsCompletion[] = [
           ...srsNameItems(names.points, "point", kw),
           { label: "here", kind: "flow", insert: "here", detail: "current position" },
-          { label: "grid", kind: "flow", insert: "grid ", detail: "a grid cell" },
-          { label: "stack", kind: "flow", insert: "stack ", detail: "a stack slot" },
+          ...(prefix ? axes : [{ ...axes[0], detail: "type a position" }]),
+          // The word leads to the list of them; one can also be found by typing its own name.
+          ...(names.grids.length ? [{ label: "grid", kind: "flow" as const, insert: "grid ", detail: "a grid cell", then: true }] : []),
+          ...(names.stacks.length ? [{ label: "stack", kind: "flow" as const, insert: "stack ", detail: "a stack slot", then: true }] : []),
+          ...(prefix && !"grid".startsWith(prefix.toLowerCase()) ? cells("grid", "grid ") : []),
+          ...(prefix && !"stack".startsWith(prefix.toLowerCase()) ? cells("stack", "stack ") : []),
         ];
         return { from, to, items: filterPrefix(items, prefix) };
       }
       if (p0 && NAME_KIND_LIST[p0.kind]) return { from, to, items: filterPrefix(srsNameItems(names[NAME_KIND_LIST[p0.kind]], p0.label, kw), prefix) };
+      if (lstmt === "setjointposition") return { from, to, items: filterPrefix(["J1", "J2", "J3", "J4"].map(w => ({ label: w, kind: "value" as const, insert: w + ", " })), prefix) };
+      if (lstmt === "wait") {
+        const until = filterPrefix([{ label: "until", kind: "flow" as const, insert: "until ", detail: "a condition", then: true }], prefix);
+        if (until.length) return { from, to, items: until };
+      }
+      if (lstmt === "setoutput") {
+        const words = [...names.outputs.map(p => ({ ...partItems([p])[0], insert: p + " ", then: true })),
+          ...["stb", "relay"].map(w => ({ label: w, kind: "value" as const, insert: w + " ", then: true }))];
+        return { from, to, items: filterPrefix(words, prefix) };
+      }
+      const words = firstWords(step);
+      if (words.length) {
+        const more = lstmt === "setoutput" || words.includes("csv");
+        return { from, to, items: filterPrefix(words.map(w => ({ label: w, kind: "value" as const, insert: more || w === "to" ? w + " " : w, then: more })), prefix) };
+      }
+      if (p0?.kind === "varWrite" || p0?.kind === "listVar") return { from, to, items: filterPrefix(variableItems(data, p0.varKinds), prefix) };
+      // A number to type, or a name the app doesn't know: nothing to offer before it is there.
+      if (p0 && (p0.kind === "number" || p0.kind === "integer" || p0.kind === "pluginRef")) return null;
+      // No first value: straight to its settings.
+      if (!p0 && step.args.length) return { from, to, items: filterPrefix(settings(step, "", ""), prefix) };
     }
   }
 
+  if (lstmt === "setoutput" && /^\s*\w+\s+\$[\w.]+\s+$/.test(head))
+    return { from, to, items: filterPrefix(["on", "off", "toggle"].map(w => ({ label: w, kind: "value" as const, insert: w })), prefix) };
+
+  // ── The parts after the first word: stopwatch start $…, SetOutput stb 1 on ──
+  if (/^\s*stopwatch\s+\w+\s+$/i.test(head))
+    return { from, to, items: filterPrefix(variableItems(data, ["stopwatch"]), prefix) };
+  if (lstmt === "setoutput") {
+    const value = (list: string[]) => ({ from, to, items: filterPrefix(list.map(w => ({ label: w, kind: "value" as const, insert: w })), prefix) });
+    if (/^\s*\w+\s+(?:stb|relay)\s+$/i.test(head)) return value(["1", "2", "3", "4"]);
+    if (/^\s*\w+\s+io\s+$/i.test(head)) return { from, to, items: filterPrefix(srsNameItems(names.devices, "device", kw), prefix) };
+    if (/^\s*\w+\s+(?:(?:stb|relay)|io\s+(?:"[^"]*"|\w+))\s+\d+\s+$/i.test(head)) return value(["on", "off", "toggle"]);
+  }
+
+  // ── A condition or an expression about to start: what it can read ──
+  if (opts.explicit && !prefix && (/^\s*(?:if|elif|while|switch|repeat)\s+$/i.test(head) || /^\s*wait\s+until\s+$/i.test(head))) {
+    const r = completionsAt("$", 1, data?.symbols ?? null, data?.localVariables ?? []);
+    if (r) return { from, to, items: r.items.map(i => ({ label: i.label, kind: i.kind === "variable" ? "variable" : i.kind === "io" ? "io" : "property", insert: i.insert, detail: i.detail })) };
+  }
+
   // ── After a `,` (or a positional) on a step line: the remaining named args ──
-  if (step && (/,\s*$/.test(head) || (opts.explicit && /\s$/.test(head)))) {
-    const used = new Set([...code.matchAll(/([A-Za-z_]\w*)\s*=(?!=)/g)].map(m => m[1]));
-    const items = step.args.filter(a => !used.has(a.arg)).map<SrsCompletion>(a => ({
-      label: a.arg, kind: "arg", insert: a.arg + "=",
-      detail: a.unit ? `${a.label} (${a.unit})` : a.label, info: a.help,
-    }));
+  if (step && paren < 0 && (/,\s*$/.test(head) || (opts.explicit && /\s$/.test(head)))) {
+    const written = head.replace(/^\s*\w+/, "");
+    // No target in front: the position is written out here, one axis at a time.
+    const typed = step.positional[0]?.kind === "target" && /^\s*[A-Za-z_]\w*\s*=(?!=)/.test(written) && !step.args.some(a => a.arg === "z");
+    const items = [...(typed ? axisItems(written, lead) : []), ...settings(step, written, lead)];
     return items.length ? { from, to, items: filterPrefix(items, prefix) } : null;
   }
 
@@ -439,5 +669,5 @@ export function srsLineHelp(line: string, data: SrsCompletionData | null): { tit
   const step = findStepByKeyword(data, word);
   if (step) return { title: step.label, syntax: step.syntax, description: step.description, ref: step.type };
   const f = FLOW_SNIPPETS.find(x => x.label === word.toLowerCase());
-  return f ? { title: f.label, syntax: f.snippet.replace(/\$\{([^}]*)\}/g, "$1").replace(/\n\t?/g, " … "), description: f.detail, ref: f.label } : null;
+  return f ? { title: f.label, syntax: f.syntax ?? f.detail, description: f.detail, ref: f.label } : null;
 }

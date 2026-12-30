@@ -3,8 +3,11 @@ import { Cell3DView } from "@/src/components/ui/cell3d/Cell3DView";
 import type { Cell3DOptions } from "@/src/components/ui/cell3d/bridge";
 import { ArrayCellSheet } from "@/src/components/space/ArrayCellSheet";
 import { PointActionSheet, usePointPick } from "@/src/components/space/PointActionSheet";
+import { suggestPointName } from "@/src/components/space/pointNames";
 import { useSpaceSets } from "@/src/components/space/space3d";
+import { ConnectionStatus } from "@/src/components/ui/ConnectedStatus";
 import JogPad from "@/src/components/ui/JogPad";
+import { gamepadSupported, useGamepadConnected } from "@/src/components/ui/jog/gamepadSource";
 import { SpeedSlider } from "@/src/components/ui/jog/SpeedSlider";
 import {
   Button,
@@ -35,6 +38,7 @@ import { Point } from "@/src/models/robotModels";
 import { useLocals, usePoints, useRobotStatus, useTools } from "@/src/providers/RobotProvider";
 import { robotClient } from "@/src/services/RobotConnectService";
 import { teachHandoff } from "@/src/services/teachHandoff";
+import { useKeyboardTop } from "@/src/platform/keyboard";
 import { router, Tabs, useFocusEffect, useLocalSearchParams } from "expo-router";
 import {
   ArrowRight,
@@ -62,8 +66,7 @@ import AsyncStorage from "@react-native-async-storage/async-storage";
 // Shared key: the last jog speed the user picked (continuous only), so Move-to-point / DRO moves
 // here and on the Points page default to it. Step modes (0.1/1/10 mm) aren't move speeds → Slow.
 export const LAST_MOVE_SPEED_KEY = "lastMoveSpeed";
-/** Which pane the desktop jog layout shows on the right ("3d" | "points"), and whether the phone
- *  layout shows the 3D strip — remembered across visits. */
+/** Whether the landscape phone layout shows the 3D strip — remembered across visits. */
 const JOG_3D_KEY = "jog.view3d";
 /** The jog 3D views can show the saved grids / stacks (the Arrays chip, off by default); a tapped cell opens its move sheet. */
 const WIDE_3D_OPTIONS: Cell3DOptions = { sets: false, toggles: ["points", "locals", "sets", "trail"] };
@@ -301,13 +304,7 @@ function distanceMm(p: { x: number; y: number; z: number }, s: { x: number; y: n
 }
 
 // ── Teach modal ───────────────────────────────────────────────────────────────
-/** First unused "Point N" name, so a new teach is one tap away. */
-function suggestPointName(points: Point[]): string {
-  const taken = new Set(points.map((p) => p.name));
-  let i = points.length + 1;
-  while (taken.has(`Point ${i}`)) i++;
-  return `Point ${i}`;
-}
+const TEACH_ROW_HEIGHT = 68;
 
 function TeachModal({ onClose }: { onClose: () => void }) {
   const points = usePoints();
@@ -316,6 +313,16 @@ function TeachModal({ onClose }: { onClose: () => void }) {
   const [mode, setMode] = useState<"list" | "new">("new");
   const [newName, setNewName] = useState(() => suggestPointName(points));
   const [search, setSearch] = useState("");
+
+  // The dialog may fill the screen, or what the keyboard leaves of it.
+  const { height: windowHeight } = useWindowDimensions();
+  const insets = useSafeAreaInsets();
+  const keyboardTop = useKeyboardTop();
+  const areaPadding = {
+    paddingTop: insets.top + spacing.lg,
+    paddingBottom: (keyboardTop == null ? insets.bottom : 0) + spacing.lg,
+  };
+  const maxHeight = (keyboardTop ?? windowHeight) - areaPadding.paddingTop - areaPadding.paddingBottom;
 
   const filtered = points.filter((p) =>
     p.name.toLowerCase().includes(search.toLowerCase())
@@ -334,8 +341,9 @@ function TeachModal({ onClose }: { onClose: () => void }) {
   }
 
   return (
-    <TouchableOpacity style={styles.overlay} onPress={onClose} activeOpacity={1}>
-      <TouchableOpacity style={styles.dialog} onPress={() => {}} activeOpacity={1}>
+    <TouchableOpacity style={styles.teachOverlay} onPress={onClose} activeOpacity={1}>
+      <View style={[styles.teachArea, areaPadding, keyboardTop == null ? { flex: 1 } : { height: keyboardTop }]} pointerEvents="box-none">
+      <TouchableOpacity style={[styles.dialog, mode === "list" && styles.teachListDialog, { maxHeight }]} onPress={() => {}} activeOpacity={1}>
         <View style={styles.dialogHeader}>
           <View style={styles.dialogTitleRow}>
             <Text style={styles.dialogTitle}>
@@ -365,7 +373,8 @@ function TeachModal({ onClose }: { onClose: () => void }) {
               />
             </View>
 
-            <ScrollView style={styles.pointList} keyboardShouldPersistTaps="handled">
+            {/* Sized for every point, so the dialog doesn't jump as the search narrows them. */}
+            <ScrollView style={[styles.pointList, { height: Math.max(1, points.length) * TEACH_ROW_HEIGHT }]} keyboardShouldPersistTaps="handled">
               {filtered.length === 0 && (
                 <Text style={styles.emptyText}>
                   {points.length === 0 ? "No points saved yet" : "No matches"}
@@ -422,6 +431,7 @@ function TeachModal({ onClose }: { onClose: () => void }) {
           </>
         )}
       </TouchableOpacity>
+      </View>
     </TouchableOpacity>
   );
 }
@@ -594,22 +604,18 @@ export default function JogScreen() {
   const [pointSearch, setPointSearch]     = useState("");
   const [pointsOpen, setPointsOpen]       = useState(false);
 
-  // ── Live 3D view (right pane on desktop, collapsible in two-column, toggle on narrow) ──
-  const [sidePane, setSidePane] = useState<"3d" | "points">("3d");
-  const [show3d, setShow3d]     = useState(false);
+  // ── Live 3D view (always on beside the pad on wide screens, a toggle on a landscape phone) ──
+  const [show3d, setShow3d] = useState(false);
   useEffect(() => {
     AsyncStorage.getItem(JOG_3D_KEY).then(raw => {
       if (!raw) return;
       const v = JSON.parse(raw);
-      if (v.sidePane === "3d" || v.sidePane === "points") setSidePane(v.sidePane);
       if (typeof v.show3d === "boolean") setShow3d(v.show3d);
     }).catch(() => {});
   }, []);
-  const save3d = (patch: Partial<{ sidePane: "3d" | "points"; show3d: boolean }>) => {
-    const next = { sidePane, show3d, ...patch };
-    if (patch.sidePane) setSidePane(patch.sidePane);
-    if (patch.show3d !== undefined) setShow3d(patch.show3d);
-    AsyncStorage.setItem(JOG_3D_KEY, JSON.stringify(next)).catch(() => {});
+  const toggle3d = () => {
+    setShow3d(!show3d);
+    AsyncStorage.setItem(JOG_3D_KEY, JSON.stringify({ show3d: !show3d })).catch(() => {});
   };
   // A point tapped in the 3D view opens the shared point action sheet (by stable id).
   const pick3d = usePointPick();
@@ -974,6 +980,15 @@ export default function JogScreen() {
     else if (returnTo) router.replace(returnTo as Parameters<typeof router.replace>[0]);
   };
 
+  const gamepadConnected = useGamepadConnected();
+  // Gamepad buttons change the same speed and mode the controls above show.
+  const gamepadProps = {
+    onSpeedChange: setSelectedSpeed,
+    onModeChange: setMode,
+    onSavePoint: teaching ? teachProgramPoint : undefined,
+    gamepadStarts: !teaching,
+  };
+
   const stopTeach = (inline: boolean, compact = false) => (
     <View style={[styles.bottomRow, inline && styles.bottomRowInline]}>
       <Button
@@ -1047,25 +1062,7 @@ export default function JogScreen() {
     </>
   );
 
-  /** Wide: a full-height panel whose list scrolls on its own. */
-  const pointsPanel = (
-    <Card padded={false} style={styles.pointsCard}>
-      <View style={styles.pointsHeader}>
-        <Text style={styles.pointsTitle}>Points</Text>
-        <InfoTip text="Saved robot positions. Pick one to line- or joint-move the robot there — you choose the move type and speed, and a STOP button stays on screen for the whole move. Make sure the path is clear first." />
-      </View>
-      <ScrollView
-        style={styles.pointsScroll}
-        contentContainerStyle={styles.pointsScrollContent}
-        keyboardShouldPersistTaps="handled"
-        showsVerticalScrollIndicator={false}
-      >
-        {renderPointRows(setActionTarget)}
-      </ScrollView>
-    </Card>
-  );
-
-  /** Narrow: the same list as a collapsible section so it never crowds the pad. */
+  /** Landscape phone: the list as a collapsible section so it never crowds the pad. */
   const pointsCollapsible = (
     <Card padded={false}>
       <Pressable style={styles.pointsHeader} onPress={() => setPointsOpen(o => !o)}>
@@ -1095,7 +1092,7 @@ export default function JogScreen() {
   );
 
   /** Narrow: full-screen-ish modal (opened by pointsTrigger) hosting the same
-   *  search/list/empty-state content as pointsPanel/pointsCollapsible. Picking
+   *  search/list/empty-state content as pointsCollapsible. Picking
    *  a point closes this modal first, then opens the move-confirm dialog —
    *  mirroring how the rest of this screen never shows two Modals at once
    *  (moveTarget → movingFromPage / alreadyHere are likewise sequential, never
@@ -1113,6 +1110,7 @@ export default function JogScreen() {
             <View style={styles.dialogTitleRow}>
               <Text style={styles.dialogTitle}>Points</Text>
               <Text style={styles.pointsCount}>{points.length}</Text>
+              <InfoTip text="Saved robot positions. Pick one to line- or joint-move the robot there — you choose the move type and speed, and a STOP button stays on screen for the whole move. Make sure the path is clear first." />
             </View>
             <TouchableOpacity onPress={() => setPointsOpen(false)} hitSlop={12} activeOpacity={0.7}>
               <X size={18} color={colors.textFaint} />
@@ -1137,24 +1135,11 @@ export default function JogScreen() {
     <Cell3DView style={style} persistKey={persistKey} options={options} sets={spaceSets3d} highlight={pick3d.highlight} onPick={pick3d.onPick} />
   );
 
-  /** Desktop right column: the live 3D view or the saved points, one at a time. */
+  /** Wide right column: the live 3D view. The saved points open from the Points tile. */
   const sidePanel = (
-    <View style={styles.sidePanel}>
-      <SegmentedControl
-        size="sm"
-        options={[
-          { label: "3D view", value: "3d", icon: (c: string, z: number) => <Box size={z} color={c} /> },
-          { label: `Points · ${points.length}`, value: "points", icon: (c: string, z: number) => <MapPin size={z} color={c} /> },
-        ]}
-        value={sidePane}
-        onChange={(v) => save3d({ sidePane: v as "3d" | "points" })}
-      />
-      {sidePane === "3d" ? (
-        <Card padded={false} style={styles.cell3dCard}>
-          {jog3d(styles.cell3dFill, "jog")}
-        </Card>
-      ) : pointsPanel}
-    </View>
+    <Card padded={false} style={styles.cell3dCard}>
+      {jog3d(styles.cell3dFill, "jog")}
+    </Card>
   );
 
   /** Narrow: a compact 3D strip above the pad (opt-in from the header, the pad shrinks to fit). */
@@ -1180,15 +1165,29 @@ export default function JogScreen() {
           // The 3D view is only offered where it doesn't fight the jog pad: the short (landscape)
           // layout parks it in a scrolling side column. In narrow (portrait) it would sit on top of
           // the pad, so it's dropped there entirely (view + toggle). Wide has its own 3D pane.
-          right={isShort ? (
-            <Button
-              size="sm"
-              variant={show3d ? "ghost" : "secondary"}
-              label={show3d ? "Hide 3D" : "3D"}
-              icon={<Box size={15} color={show3d ? colors.accent : colors.textSecondary} />}
-              onPress={() => save3d({ show3d: !show3d })}
-            />
-          ) : undefined}
+          right={
+            <>
+              {isShort && (
+                <Button
+                  size="sm"
+                  variant={show3d ? "ghost" : "secondary"}
+                  label={show3d ? "Hide 3D" : "3D"}
+                  icon={<Box size={15} color={show3d ? colors.accent : colors.textSecondary} />}
+                  onPress={toggle3d}
+                />
+              )}
+              {gamepadSupported && !teaching && (
+                <Button
+                  variant="ghost"
+                  iconOnly
+                  label={gamepadConnected ? "Gamepad buttons, gamepad connected" : "Gamepad buttons"}
+                  icon={<Gamepad2 size={20} color={gamepadConnected ? colors.accent : colors.textFaint} />}
+                  onPress={() => router.push("/control/gamepad")}
+                />
+              )}
+              {!isWide && <ConnectionStatus />}
+            </>
+          }
         />
       </View>
 
@@ -1218,6 +1217,7 @@ export default function JogScreen() {
                 speedOverrides={jogSpeeds}
                 padStyle={padStyle}
                 maxHeight={shortPadMaxH}
+                {...gamepadProps}
               />
             </View>
             <View onLayout={e => setFootH(e.nativeEvent.layout.height)}>{stopTeach(true, true)}</View>
@@ -1225,7 +1225,7 @@ export default function JogScreen() {
         </View>
       ) : wideLayout ? (
         // Wide: the phone (narrow) layout as the left column — config tiles and DRO fixed at the
-        // top, the jog pad pinned above STOP/Teach — and the 3D view (or the saved points) filling
+        // top, the jog pad pinned above STOP/Teach — and the 3D view filling
         // the right column.
         <View style={[styles.wideRow, { paddingBottom: spacing.lg + insets.bottom }]}>
           <View style={[styles.wideJogCol, { width: wideJogColW }]} onLayout={e => setWideColH(e.nativeEvent.layout.height)}>
@@ -1240,6 +1240,7 @@ export default function JogScreen() {
                 speedOverrides={jogSpeeds}
                 padStyle={padStyle}
                 maxHeight={widePadMaxH}
+                {...gamepadProps}
                 width={wideJogColW}
                 keyboard
               />
@@ -1276,6 +1277,7 @@ export default function JogScreen() {
               speedOverrides={jogSpeeds}
               padStyle={padStyle}
               maxHeight={padMaxH}
+              {...gamepadProps}
             />
           </View>
           <View onLayout={e => setFootH(e.nativeEvent.layout.height)}>{stopTeach(false)}</View>
@@ -1696,7 +1698,7 @@ const styles = StyleSheet.create({
     paddingBottom: spacing.lg,
     gap: spacing.xl,
   },
-  // Wide: the narrow layout as a fixed-width column, the 3D view / points filling the rest.
+  // Wide: the narrow layout as a fixed-width column, the 3D view filling the rest.
   wideJogCol: { flexShrink: 0, minHeight: 0 },
   wideJogTop: { gap: spacing.sm },
   keyHint: { fontSize: 11, color: colors.textFaint, textAlign: "center", paddingTop: spacing.xs },
@@ -2021,17 +2023,7 @@ const styles = StyleSheet.create({
     fontSize: 15,
   },
 
-  // ── Points panel ──────────────────────────────────────────────────────────
-  pointsCard: {
-    flex: 1,
-    overflow: "hidden",
-  },
-
   // ── Live 3D view ──
-  sidePanel: {
-    flex: 1,
-    gap: spacing.sm,
-  },
   cell3dCard: {
     flex: 1,
     overflow: "hidden",
@@ -2111,14 +2103,6 @@ const styles = StyleSheet.create({
     flex: 1,
   },
 
-  pointsScroll: {
-    flex: 1,
-  },
-
-  pointsScrollContent: {
-    paddingBottom: spacing.sm,
-  },
-
   pointsCollapsedBody: {
     paddingBottom: spacing.sm,
   },
@@ -2178,6 +2162,18 @@ const styles = StyleSheet.create({
     ...shadows.raised,
   },
 
+  teachOverlay: {
+    flex: 1,
+    backgroundColor: colors.overlay,
+  },
+  teachArea: {
+    justifyContent: "center",
+    alignItems: "center",
+  },
+  teachListDialog: {
+    maxWidth: 600,
+  },
+
   dialogHeader: {
     flexDirection: "row",
     justifyContent: "space-between",
@@ -2218,11 +2214,13 @@ const styles = StyleSheet.create({
   },
 
   pointList: {
-    maxHeight: 200,
+    flexGrow: 0,
+    flexShrink: 1,
   },
 
   pointRow: {
-    paddingVertical: spacing.sm + 3,
+    height: TEACH_ROW_HEIGHT - 5, // the divider and its margins take the rest
+    justifyContent: "center",
   },
 
   pointName: {

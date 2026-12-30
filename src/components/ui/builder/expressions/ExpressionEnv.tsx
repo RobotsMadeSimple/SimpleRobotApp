@@ -44,7 +44,7 @@ export function ExpressionEnvProvider({ programName, variables, enabled, childre
   // Refetch when the set of variables changes (names/kinds, not values), debounced
   // so typing a new variable's name does not fire a request per keystroke.
   const variablesKey = useMemo(
-    () => variables.map(v => `${v.name}:${v.isComputed ? "c" : v.isString ? "s" : v.isBoolean ? "b" : v.isImage ? "i" : "n"}`).join(","),
+    () => variables.map(v => `${v.name}:${v.isComputed ? "c" : v.isString ? "s" : v.isBoolean ? "b" : v.isImage ? "i" : v.isPoint ? "p" : "n"}`).join(","),
     [variables]);
   const firstFetch = useRef(true);
 
@@ -81,10 +81,10 @@ export function ExpressionEnvProvider({ programName, variables, enabled, childre
   }, [enabled, evalSupported, programName]);
 
   // `$conveyor.<id>.…` for every configured conveyor (doc § Expressions), added to the IO names
-  // unless the controller already lists them.
+  // when the controller is one that does not list them (newer ones do, by name).
   const conveyors = useConveyors();
   const withConveyors = useMemo<ExpressionSymbols | null>(() => {
-    if (!symbols || conveyors.length === 0) return symbols;
+    if (!symbols || conveyors.length === 0 || symbols.properties.some(p => p.name.startsWith("conveyor."))) return symbols;
     const have = new Set(symbols.io.map(i => i.name));
     const extra = conveyors.flatMap(c => CONVEYOR_EXPRESSION_FIELDS
       .map(f => ({ name: `conveyor.${c.id}.${f.key}`, description: `${c.name}: ${f.description}` }))

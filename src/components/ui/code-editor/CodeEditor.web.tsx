@@ -31,7 +31,7 @@ export const CodeEditor = forwardRef<CodeEditorHandle, CodeEditorProps>(function
         case "error": console.warn("[CodeEditor]", ev.message); break;
       }
     };
-    ctl.current = createSrsEditor(host, { text: cb.current.initialText, readOnly: cb.current.readOnly, onEvent });
+    ctl.current = createSrsEditor(host, { text: cb.current.initialText, readOnly: cb.current.readOnly, language: cb.current.language, onEvent });
     setReady(true);
     cb.current.onReady?.();
     return () => { ctl.current?.destroy(); ctl.current = null; setReady(false); };

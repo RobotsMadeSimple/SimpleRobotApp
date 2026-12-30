@@ -51,7 +51,7 @@ const text = v => (v == null ? "" : Array.isArray(v) ? v.join("\n") : String(v))
 // ── Manifest + chapters ──────────────────────────────────────────────────────
 
 const manifest = readJson(join(SRC, "manifest.json"), {});
-const parts = asArray(manifest.parts).map(p => ({ id: String(p.id), title: String(p.title ?? p.id), chapters: asArray(p.chapters).map(String) }));
+const parts = asArray(manifest.parts).map(p => ({ id: String(p.id), title: String(p.title ?? p.id), ...(p.manual ? { manual: String(p.manual) } : {}), chapters: asArray(p.chapters).map(String) }));
 const partOf = id => parts.find(p => p.chapters.includes(id))?.id;
 const chapterDir = join(SRC, "chapters");
 
@@ -178,6 +178,7 @@ const steps = asArray(ref.steps).map(e => {
       showIf: p.showIf ?? undefined,
       help: text(p.help ?? p.description),
       group: blank(p.group),
+      forms: asArray(p.forms).length ? asArray(p.forms).map(f => ({ srs: String(f.srs), text: text(f.text) })) : undefined,
     })),
     notes: asArray(e.notes).map(text).filter(Boolean),
     errors: asArray(e.errors).map(x => (typeof x === "string"

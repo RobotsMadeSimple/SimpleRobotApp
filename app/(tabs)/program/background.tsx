@@ -4,7 +4,7 @@ import { ProgramListLayout, SortState, bySort, defaultSort, relativeTime } from 
 import { findBackgroundStatus } from "@/src/models/backgroundStatus";
 import { BackgroundProgramStatus, BuiltProgram } from "@/src/models/robotModels";
 import { useActionPending } from "@/src/hooks/useActionPending";
-import { useBuiltPrograms, useConnected, useRobotStatus } from "@/src/providers/RobotProvider";
+import { useBuiltPrograms, useBuiltProgramsLoaded, useConnected, useRobotStatus } from "@/src/providers/RobotProvider";
 import { robotClient } from "@/src/services/RobotConnectService";
 import { router } from "expo-router";
 import { Clock, Layers, PlayCircle, Play, Square } from "lucide-react-native";
@@ -26,6 +26,8 @@ const STOP_NOTE =
 
 export default function BackgroundProgramsScreen() {
   const allPrograms = useBuiltPrograms();
+  const programsLoaded = useBuiltProgramsLoaded();
+  const connected = useConnected();
   const robotStatus = useRobotStatus();
   const [search, setSearch] = useState("");
   const [sort, setSort]     = useState<SortState>(defaultSort());
@@ -82,6 +84,7 @@ export default function BackgroundProgramsScreen() {
       sort={sort}
       onSortChange={setSort}
       isEmpty={programs.length === 0}
+      loading={connected && !programsLoaded}
       hasResults={filtered.length > 0}
       emptyIcon={<Layers size={32} color={colors.textFaint} />}
       emptyTitle="No Background Programs"
